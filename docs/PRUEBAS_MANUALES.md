@@ -35,3 +35,11 @@ Automáticas: `npm test` (motor, utilidades, sincronización y backend en sandbo
 4. Sin movimientos provisorios: se muestra "Estimado · basado en el resumen de octubre".
 5. Cargar el resumen definitivo de noviembre: desaparecen los temporales, queda un solo importe (el del resumen) y ya no figura "provisorio".
 6. El resumen de octubre (vencía 3/11) no aparece como obligación.
+
+
+## v7.1.1
+1. Pegar `apps_script_v7_1.js`, publicar nueva versión y abrir `<URL>?tipo=info` → `"backend":"7.1"`.
+2. Abrir `<URL>?tipo=zapia`: el gasto del 23/11 tiene `"fecha":"2026-11-23"` (no 22).
+3. Gastos > semana del 23 al 29/11: aparecen los gastos del 23 y 24/11; en el mes, también.
+4. Principal: arriba figura "declarada" con su fecha; el estimado aparece aparte, con fecha y la leyenda "calculado".
+5. Cargar un gasto en efectivo nuevo: el efectivo declarado no cambia; el estimado baja. Declarar efectivo/Uala de nuevo: el estimado vuelve a partir de esa fecha.

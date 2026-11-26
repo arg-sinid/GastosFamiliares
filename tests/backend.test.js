@@ -1,13 +1,23 @@
-// Ejecuta apps_script_v6.js real dentro de un sandbox con una planilla simulada.
+// Ejecuta apps_script_v7_1.js real dentro de un sandbox con una planilla simulada.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { calcularSaldos } from '../src/motor.js';
+import { itemsDeLaSemana, itemsDelMes, getMonday, weekDates, dateStr } from '../src/utils.js';
 
-const codigo = fs.readFileSync(new URL('../backend/apps_script_v7.js', import.meta.url), 'utf8');
+const ARCHIVO = process.env.BACKEND_FILE || '../backend/apps_script_v7_1.js';     // BACKEND_FILE permite correr las mismas pruebas contra otra versión
+const codigo = fs.readFileSync(new URL(ARCHIVO, import.meta.url), 'utf8');
 
-function crearEntorno(hojasIniciales = {}) {
+// formatDate real (Utilities.formatDate): respeta la zona horaria indicada, como Apps Script.
+const formatear = (d, tz, f) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle:'h23', year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit' })
+    .formatToParts(d).map(x => [x.type, x.value]));
+  return f.replace('yyyy', p.year).replace('MM', p.month).replace('dd', p.day).replace('HH', p.hour).replace('mm', p.minute).replace('ss', p.second);
+};
+
+function crearEntorno(hojasIniciales = {}, { tz = 'America/Argentina/Buenos_Aires' } = {}) {
   const hojas = {};
   const nuevaHoja = (name, filas = []) => {
     const celdas = new Map(); filas.forEach((f,i) => f.forEach((v,j) => celdas.set(`${i+1},${j+1}`, v)));
@@ -33,13 +43,13 @@ function crearEntorno(hojasIniciales = {}) {
   Object.entries(hojasIniciales).forEach(([n,f]) => nuevaHoja(n, f));
   const ctx = {
     console, JSON, Date, Math, Number, String, Array, Object, Error, parseFloat, RegExp,
-    SpreadsheetApp: { openById: () => ({ getSheetByName: n => hojas[n] || null, insertSheet: n => nuevaHoja(n) }) },
+    SpreadsheetApp: { openById: () => ({ getSheetByName: n => hojas[n] || null, insertSheet: n => nuevaHoja(n), getSpreadsheetTimeZone: () => tz }) },
     LockService: { getScriptLock: () => ({ waitLock(){}, releaseLock(){} }) },
     ContentService: { MimeType:{JSON:'json'}, createTextOutput: t => ({ t, setMimeType(){ return this; } }) },
     Utilities: {
       DigestAlgorithm:{MD5:'md5'},
       computeDigest: (_, s) => [...crypto.createHash('md5').update(String(s)).digest()].map(b => b > 127 ? b - 256 : b),
-      formatDate: (d, tz, f) => f.startsWith('yyyy-MM-dd') ? d.toISOString().slice(0,10) : f.startsWith('yyyyMMdd') ? d.toISOString().replace(/[-:T]/g,'').slice(0,15).replace(/^(\d{8})/, '$1_') : d.toISOString(),
+      formatDate: formatear,
     },
   };
   vm.createContext(ctx); vm.runInContext(codigo, ctx);
@@ -158,13 +168,13 @@ test('v6.1: escribe las hojas legibles derivadas, descarta filas inválidas e ig
   assert.equal(hojas['Saldos Uala'].celdas.get('2,1'), '2026-11-08');
 });
 
-test('v7.0: endpoint info, encabezados de Control enviados por la app y movimientos provisorios marcados', () => {
+test('v7.1: endpoint info, encabezados de Control enviados por la app y movimientos provisorios marcados', () => {
   const rows = [['id_unico','mes','tarjeta','fecha','comercio','importe','moneda','cuotas','tipo_movimiento','archivo_origen'],
     ['k1','2026-10','icbc','2026-10-03','YPF',1000,'ARS','','consumo','resumen.pdf'],
     ['p1','2026-11','icbc','2026-11-03','SUPER',500,'ARS','','consumo','ultimos movimientos'],
     ['p2','2026-11','bna','2026-11-04','CAFE',200,'ARS','','provisorio','']];
   const { get, post, hojas } = crearEntorno({ Tarjetas: rows });
-  assert.equal(get('info').backend, '7.0');
+  assert.equal(get('info').backend, '7.1');
   assert.deepEqual(get('tarjetas').data.map(x => x.provisorio), [false, true, true]);
   const dat = vacio(); dat.monthly['2026-10'] = {};
   const enc = Array.from({length:15}, (_,i) => 'H' + i);
@@ -182,4 +192,50 @@ test('v7.0: hojas derivadas nuevas (Efectivo y Obligaciones) se escriben', () =>
   assert.equal(r.hojasOk, true);
   assert.equal(hojas['Efectivo'].celdas.get('2,2'), '2026-11-08');
   assert.equal(hojas['Obligaciones'].celdas.get('2,2'), 'alquiler');
+});
+
+// ── Fechas de la planilla: se conserva la fecha calendario, sin corrimientos por zona horaria ─────────────
+const REGISTRO = ['fecha','hora','quien','que','costo','medio'];
+const regDiario = filas => ({ 'Registro Diario': [REGISTRO, ...filas] });
+const fechasApi = (filas, tz) => crearEntorno(regDiario(filas), { tz }).get('zapia').data.map(r => r.fecha);
+
+test('fechas: la planilla en UTC (celdas a medianoche UTC) devuelve 23/11 y 24/11, NO 22/11 y 23/11', () => {
+  const f = [ [new Date('2026-11-23T00:00:00Z'), '10:00', 'Germán', 'GNC', 7000, 'efectivo'], [new Date('2026-11-24T00:00:00Z'), '11:00', 'Germán', 'Barrio chino', 50000, 'efectivo'] ];
+  assert.deepEqual(fechasApi(f, 'Etc/UTC'), ['2026-11-23', '2026-11-24']);
+});
+
+test('fechas: se conserva el día calendario con la planilla en cualquier zona (Buenos Aires, UTC, Tokio, Los Ángeles)', () => {
+  // La celda "23/11/2026" vale medianoche de 23/11 EN LA ZONA DE LA PLANILLA.
+  const medianoche = { 'America/Argentina/Buenos_Aires':'2026-11-23T03:00:00Z', 'Etc/UTC':'2026-11-23T00:00:00Z', 'Asia/Tokyo':'2026-11-22T15:00:00Z', 'America/Los_Angeles':'2026-11-23T08:00:00Z' };
+  Object.entries(medianoche).forEach(([tz, iso]) => {
+    assert.deepEqual(fechasApi([[new Date(iso), '', 'Germán', 'GNC', 1, 'efectivo']], tz), ['2026-11-23'], tz);
+  });
+});
+
+test('fechas: texto ISO, texto dd/mm/aaaa y número de serie también se leen sin corrimiento', () => {
+  const f = [ ['2026-11-23', '', 'Germán', 'a', 1, 'efectivo'], ['23/11/2026', '', 'Germán', 'b', 1, 'efectivo'], ['2026-11-24T00:00:00', '', 'Germán', 'c', 1, 'efectivo'],
+              [46350, '', 'Germán', 'd', 1, 'efectivo'], ['3/1/2026', '', 'Germán', 'e', 1, 'efectivo'] ];
+  assert.deepEqual(fechasApi(f, 'Etc/UTC'), ['2026-11-23', '2026-11-23', '2026-11-24', '2026-11-24', '2026-01-03']);
+});
+
+test('fechas: la hoja Tarjetas usa la misma regla (fecha y mes)', () => {
+  const enc = ['id_unico','mes','tarjeta','fecha','comercio','importe','moneda','cuotas','tipo_movimiento'];
+  const { get } = crearEntorno({ Tarjetas: [enc, ['a', new Date('2026-11-01T00:00:00Z'), 'ICBC', new Date('2026-11-24T00:00:00Z'), 'Shell', 100, 'ARS', '', 'consumo']] }, { tz:'Etc/UTC' });
+  const r = get('tarjetas').data[0];
+  assert.equal(r.fecha, '2026-11-24'); assert.equal(r.mes, '2026-11');
+});
+
+test('de punta a punta: planilla (UTC) → API → semana, mes y saldos estimados (efectivo 25.000, Uala 441.000)', () => {
+  const d = (dia) => new Date(`2026-11-${dia}T00:00:00Z`);
+  const filas = [ [d('23'),'09:10','Germán','GNC',7000,'efectivo'], [d('23'),'09:12','Germán','GNC',10000,'efectivo'],
+                  [d('24'),'13:00','Germán','Barrio chino',50000,'efectivo'], [d('24'),'21:00','Julieta','Sanguchitos',9000,'transferencia'] ];
+  const zapia = crearEntorno(regDiario(filas), { tz:'Etc/UTC' }).get('zapia').data;
+  assert.deepEqual(zapia.map(r => r.fecha), ['2026-11-23', '2026-11-23', '2026-11-24', '2026-11-24']);
+  const semana = weekDates(getMonday(new Date('2026-11-24T12:00:00'))).map(dateStr);
+  assert.equal(itemsDeLaSemana(zapia, [], {}, semana).length, 4);
+  assert.equal(itemsDelMes(zapia, [], {}, '2026-11').length, 4);
+  const saldoJulieta = { '2026-11-22': 450000 };
+  const uberDiDi = [ { id:'d', fecha:'2026-11-22', total:0, transferencia:0, efectivoEnMano:92000, efectivoDeclarado:true, efectivoCierreMes:0 } ];
+  const sd = calcularSaldos({ saldoJulieta, uberDiDi, zapiaData: zapia, hastaFecha:'2026-11-24' });
+  assert.equal(sd.efectivo.estimado.valor, 25000); assert.equal(sd.uala.estimado.valor, 441000);
 });

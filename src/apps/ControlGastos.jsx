@@ -208,6 +208,26 @@ function DetalleFijoModal({ titulo, mesLabel, items, montoFijo, categorias, hayA
   );
 }
 
+// Un fondo (Uala o efectivo): arriba el saldo DECLARADO (dato real, con su fecha); abajo, si hubo movimientos
+// posteriores, el ESTIMADO con su fecha, marcado como calculado.
+function CajaSaldo({ titulo, f, fd, detalle, aviso }) {
+  const dec = f && f.declarado, est = f && f.estimado, av = est && aviso(est);
+  return (
+    <div className="bg-white/10 rounded-lg px-3 py-2">
+      <div className="text-[10px] opacity-80">{titulo} · declarado{dec ? ` el ${fd(dec.fecha)}` : ''}</div>
+      <div className="text-[16px] font-extrabold tabular-nums">{dec ? $$(dec.valor) : '—'}</div>
+      {f && (f.conMovimientos ? (
+        <div className="mt-1.5 pt-1.5 border-t border-white/20">
+          <div className="text-[10px] font-bold text-[#FBD38D]">Estimado al {fd(est.fecha)} · calculado</div>
+          <div className="text-[15px] font-bold tabular-nums">{$$(est.valor)} <span className="text-[10px] font-normal opacity-80">({f.diferencia < 0 ? '−' : '+'}{$$(Math.abs(f.diferencia))})</span></div>
+          {detalle(est).map((t, i) => <div key={i} className="text-[10px] opacity-75 leading-snug">{t}</div>)}
+        </div>
+      ) : <div className="text-[10px] opacity-60 mt-1">Sin movimientos posteriores</div>)}
+      {av && <div className="text-[10px] text-[#FBD38D] leading-snug mt-1">{av}</div>}
+    </div>
+  );
+}
+
 export default function ControlGastos({ appData, saveData, zapiaData, tarjetasData, tarjetasProv, syncing, syncStatus, syncMsg, backendInfo, onRetry, onRefresh, usuario, metaAhorro, onOpenSettings, ocultar, onToggleOcultar, onIrATarjeta }) {
   const today = new Date();
   const currentKey = getKey(today);
@@ -242,7 +262,8 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
   const appCalc = edit && edit.key === selKey ? { ...appData, monthly: { ...allData, [selKey]: edit.data } } : appData;
   const situ = construirSituacion({ appData: appCalc, zapiaData, tarjetasData, tarjetasProvisorias: tarjetasProv || [], mesKey: selKey, hoyStr });
   const mesEdit = situ.mes, totalesTarjetas = situ.totalesTarjetas;
-  const { disponibilidad: disp, obligaciones: ob, resultado: res, cobertura } = situ;
+  const { disponibilidad: disp, obligaciones: ob, resultado: res, cobertura, saldos: sd } = situ;
+  const fd = f => fmtDate(new Date(f + 'T12:00:00'));
   const esMesActual = selKey === currentKey;
 
   const extras = ajustes.fijosExtra || [];
@@ -357,9 +378,9 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
         )}
       </div>
 
-      {backendInfo !== null && backendInfo !== undefined && !/^7\./.test(String(backendInfo)) && (
+      {backendInfo !== null && backendInfo !== undefined && !/^7\.([1-9])/.test(String(backendInfo)) && (
         <div className="mb-3 rounded-xl bg-accent-soft border border-[#E9BE8F] px-3.5 py-2.5 text-[11px] text-accent-strong leading-relaxed">
-          ⚠️ El Apps Script publicado no es la v7.0{backendInfo ? ` (es la ${backendInfo})` : ''}: las tablas nuevas, los encabezados de Control y los movimientos provisorios no funcionan hasta actualizarlo. Pegá <strong>apps_script_v7.js</strong> en Apps Script y publicá una versión nueva.
+          ⚠️ El Apps Script publicado no es la v7.1{backendInfo ? ` (es la ${backendInfo})` : ''}: hasta actualizarlo, las fechas de la planilla pueden leerse un día corridas (el gasto del 23/11 como 22/11) y no funcionan las tablas nuevas ni los provisorios. Pegá <strong>apps_script_v7_1.js</strong> en Apps Script y publicá una versión nueva.
         </div>
       )}
 
@@ -381,13 +402,22 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
         <>
           {/* A. Disponibilidad familiar: saldos REALES declarados. No suma ingresos, transferencias ni sueldo pendiente. */}
           <div className="bg-ink text-white rounded-2xl px-5 py-4 mb-3.5 shadow-md">
-            <div className="text-[11px] font-bold uppercase tracking-wide opacity-80">Disponibilidad familiar{esMesActual ? '' : ' (al cierre del mes)'}</div>
+            <div className="text-[11px] font-bold uppercase tracking-wide opacity-80">Disponibilidad familiar · declarada{esMesActual ? '' : ' (al cierre del mes)'}</div>
             <div className="text-[34px] font-extrabold tracking-tight tabular-nums mt-1">{(disp.uala || disp.efectivo) ? $$(disp.total) : '—'}</div>
+            {(sd.uala || sd.efectivo) && sd.diferencia !== 0 && (
+              <div className="text-[12px] mt-0.5 text-[#FBD38D]">
+                Estimado al {fd(sd.hastaFecha)}: <strong className="tabular-nums">{$$(sd.totalEstimado)}</strong> ({sd.diferencia < 0 ? '−' : '+'}{$$(Math.abs(sd.diferencia))} desde lo declarado) · calculado, no declarado
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2 mt-2">
-              <div className="bg-white/10 rounded-lg px-3 py-2"><div className="text-[10px] opacity-80">Saldo real en Uala{disp.uala ? ` · ${fmtDate(new Date(disp.uala.fecha+'T12:00:00'))}` : ''}</div><div className="text-[16px] font-extrabold tabular-nums">{disp.uala ? $$(disp.uala.valor) : '—'}</div></div>
-              <div className="bg-white/10 rounded-lg px-3 py-2"><div className="text-[10px] opacity-80">Efectivo real{disp.efectivo ? ` · ${fmtDate(new Date(disp.efectivo.fecha+'T12:00:00'))}` : ''}</div><div className="text-[16px] font-extrabold tabular-nums">{disp.efectivo ? $$(disp.efectivo.valor) : '—'}</div></div>
+              <CajaSaldo titulo="Uala" f={sd.uala} fd={fd}
+                detalle={e => [e.transferencias > 0 && `+ transferencias ${$$(e.transferencias)}`, e.deposito > 0 && `+ depósito ${$$(e.deposito)}`, e.gastosJulieta > 0 && `− gastos de Julieta por transferencia ${$$(e.gastosJulieta)}`].filter(Boolean)}
+                aviso={e => e.gastosGermanTransf > 0 ? `Gastos de Germán por transferencia (${$$(e.gastosGermanTransf)}) no bajan la Uala: salen del bruto antes de transferir.` : null}/>
+              <CajaSaldo titulo="Efectivo" f={sd.efectivo} fd={fd}
+                detalle={e => [e.gastosEfectivoGerman > 0 && `− gastos en efectivo de Germán ${$$(e.gastosEfectivoGerman)}`, e.gastosEfectivoJulieta > 0 && `− gastos en efectivo de Julieta ${$$(e.gastosEfectivoJulieta)}`, e.deposito > 0 && `− depósito a la Uala ${$$(e.deposito)}`].filter(Boolean)}
+                aviso={() => null}/>
             </div>
-            <div className="text-[10px] opacity-70 mt-2 leading-relaxed">Es plata real declarada, no ganancia. No incluye el sueldo previsto ni lo estimado.</div>
+            <div className="text-[10px] opacity-70 mt-2 leading-relaxed">Lo declarado es plata real y no cambia al cargar gastos. El estimado parte de la última declaración de cada fondo y descuenta solo los movimientos posteriores, cada uno de su medio de pago. No incluye el sueldo previsto ni lo ganado en Uber/DiDi.</div>
           </div>
 
           {/* A2. Cobertura del mes siguiente: solo lo que vence ese mes, restando disponibilidad real y sueldo previsto */}

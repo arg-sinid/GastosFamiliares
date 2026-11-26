@@ -1,3 +1,22 @@
+# v7.1.1 — Fechas sin corrimiento y saldos declarado vs. estimado
+
+**Fechas (causa y arreglo).** Sheets entrega las celdas de fecha como medianoche EN LA ZONA DE LA PLANILLA; el Apps Script las formateaba con
+Buenos Aires. Con la planilla en UTC (o cualquier zona adelantada) el 23/11 salía como 22/11. Ahora se formatea con la zona de la propia planilla
+(`getSpreadsheetTimeZone`) y además se leen bien el texto `2026-11-23`, `23/11/2026` y el número de serie. Aplica a Registro Diario y a Tarjetas
+(fecha y mes). **Hay que pegar `backend/apps_script_v7_1.js` en Apps Script y publicar una versión nueva** (la app avisa mientras no sea la 7.1).
+El front no puede arreglar esto solo: una fecha corrida es una fecha válida.
+
+**Saldos.** Principal muestra, para Uala y efectivo, el saldo DECLARADO (real, con su fecha; no cambia al cargar gastos) y, si hubo movimientos
+posteriores, el ESTIMADO a la fecha de hoy (marcado "calculado", con la diferencia):
+- Efectivo estimado = efectivo declarado − gastos en efectivo posteriores (Germán y Julieta) − depósito de fin de mes. No suma lo ganado en Uber/DiDi
+  (mientras no se transfiere no se sabe cuánto quedó en efectivo); eso se reconoce al declarar. Cambia el "período abierto" de Control, que antes sumaba el bruto a mitad de semana.
+- Uala estimada = saldo declarado + transferencias y depósito de Germán − gastos de Julieta por transferencia.
+- Los gastos de Germán por transferencia NO bajan la Uala (ya salen del bruto antes de transferir); se informan aparte.
+- Un movimiento fechado el día de la declaración o antes ya está incluido en ella; una declaración nueva reinicia el cálculo desde su fecha. Lo fechado en el futuro no se descuenta.
+- La cobertura del mes siguiente sigue usando el saldo DECLARADO.
+
+---
+
 # v7.1 — Cobertura del mes siguiente, vencidas aparte y período de tarjetas
 
 **Período de tarjetas (corrección).** El resumen de un mes (los gastos de noviembre) vence el mes SIGUIENTE (3/12). El período/ID de la
@@ -37,7 +56,7 @@ src/sync.js           ← persistencia/sincronización con control de concurrenc
 src/App.jsx           ← carga/guarda; pasa datos; NO calcula plata
 src/apps/ControlGastos.jsx  (Principal) · Control.jsx · CierreReal.jsx · Gastos.jsx · Auto.jsx   ← solo muestran
 src/components/conciliacion.jsx   ← vistas de conciliación compartidas (Control y Principal)
-backend/apps_script_v7.js          ← Apps Script (solo persistencia y tablas derivadas)
+backend/apps_script_v7_1.js        ← Apps Script (solo persistencia y tablas derivadas)
 ```
 `construirSituacion({appData, zapiaData, tarjetasData, tarjetasProvisorias, mesKey, hoyStr})` devuelve TODO lo que muestran las pantallas: disponibilidad, ingresos, conciliaciones (Uala y efectivo), obligaciones, cobertura, resultado y ahorro. La hoja "Control 2026" y las tablas legibles de Google Sheets salen del mismo motor.
 

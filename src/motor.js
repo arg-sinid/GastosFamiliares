@@ -160,7 +160,36 @@ export const calcularPeriodoAbiertoEfectivo = (uberDiDi, zapiaData, hoyStr) => {
   const ultima = fechas.length ? fechas[fechas.length-1] : null;
   if (!ultima) return null;
   const c = componentesEfectivo(uberDiDi, zapiaData, ultima, hoyStr);
-  return { fechaInicio: ultima, saldoIni: dec[ultima], ...c, esperado: esperadoEfectivo(dec[ultima], c) };
+  // Estimación a hoy, con el período todavía abierto: efectivo declarado − gastos en efectivo posteriores (de Germán y de
+  // Julieta) − depósito de fin de mes. NO suma el bruto de Uber/DiDi: mientras no se transfiere (domingo) no se sabe cuánto
+  // quedó en efectivo, y sumarlo inflaría el saldo a mitad de semana. Eso se reconoce al declarar (ver conciliación cerrada).
+  return { fechaInicio: ultima, saldoIni: dec[ultima], ...c, esperado: dec[ultima] - c.gastosEfectivo - c.deposito };
+};
+
+// ── Saldos: declarado (dato real) y estimado (calculado) ─────────────────
+// DECLARADO = último saldo declarado de cada fondo (Uala de Julieta, efectivo familiar). Nunca se modifica.
+// ESTIMADO  = ese saldo + los movimientos POSTERIORES a la fecha de la declaración y hasta `hastaFecha`, cada uno en el
+//             medio que corresponde: gastos en efectivo → efectivo; gastos de Julieta por transferencia → Uala (más lo que
+//             Germán le transfiere/deposita). Lo fechado hasta el día de la declaración ya está incluido en ella (no se
+//             descuenta dos veces) y una declaración nueva reinicia el cálculo desde su fecha.
+// Los gastos de Germán por transferencia NO bajan la Uala: ya salen del bruto antes de la transferencia dominical.
+export const calcularSaldos = ({ saldoJulieta, uberDiDi, zapiaData, hastaFecha }) => {
+  const disp = calcularDisponibilidad({ saldoJulieta, uberDiDi, hastaFecha });
+  const ua = calcularPeriodoAbierto(saldoJulieta, uberDiDi, zapiaData, hastaFecha);
+  const ef = calcularPeriodoAbiertoEfectivo(uberDiDi, zapiaData, hastaFecha);
+  const armar = (declarado, periodo, detalle) => {
+    if (!declarado || !periodo) return null;
+    const estimado = periodo.esperado;
+    return { declarado: { fecha: declarado.fecha, valor: declarado.valor },
+             estimado: { fecha: hastaFecha, desde: declarado.fecha, valor: estimado, ...detalle },
+             diferencia: estimado - declarado.valor, conMovimientos: estimado !== declarado.valor || Object.values(detalle).some(v => v !== 0) };
+  };
+  const uala = armar(disp.uala, ua, ua && { transferencias: ua.transferido, deposito: ua.deposito, gastosJulieta: ua.gastosJulieta,
+    gastosGermanTransf: gastosZapiaDe(zapiaData, 'Germán', ua.fechaInicio, hastaFecha, 'transferencia') });
+  const efectivo = armar(disp.efectivo, ef, ef && { gastosEfectivoGerman: ef.gastosEfectivoGerman, gastosEfectivoJulieta: ef.gastosEfectivoJulieta, deposito: ef.deposito });
+  const totalDeclarado = disp.total;
+  const totalEstimado = (uala ? uala.estimado.valor : 0) + (efectivo ? efectivo.estimado.valor : 0);
+  return { uala, efectivo, totalDeclarado, totalEstimado, diferencia: totalEstimado - totalDeclarado, hastaFecha };
 };
 
 // ── Disponibilidad familiar ──────────────────────────────────────────────
@@ -341,6 +370,7 @@ export const construirSituacion = ({ appData, zapiaData, tarjetasData, tarjetasP
   return {
     mesKey, hoyStr, mes, totalesTarjetas,
     disponibilidad,
+    saldos: calcularSaldos({ saldoJulieta: appData.saldoJulieta, uberDiDi: appData.uberDiDi, zapiaData, hastaFecha }),
     ingresos: { sueldo: estadoSueldo({ monto: n(mes.ingresos.julieta), mesKey, hoyStr }), germanUala: disponibilidad.uala },
     conciliacionUala: { periodos: calcularConciliaciones(appData.saldoJulieta, appData.uberDiDi, zapiaData), abierto: calcularPeriodoAbierto(appData.saldoJulieta, appData.uberDiDi, zapiaData, hoyStr) },
     conciliacionEfectivo: { periodos: calcularConciliacionesEfectivo(appData.uberDiDi, zapiaData), abierto: calcularPeriodoAbiertoEfectivo(appData.uberDiDi, zapiaData, hoyStr) },

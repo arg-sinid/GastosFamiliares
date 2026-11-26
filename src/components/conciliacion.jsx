@@ -59,7 +59,7 @@ export function ConciliacionUalaDetalle({ conciliacion }) {
           {abierto.transferido > 0 && <Linea label="+ Transferencias de Germán" valor={abierto.transferido} color="var(--color-tab-tarjetas)"/>}
           {abierto.deposito > 0 && <Linea label="+ Depósito de fin de mes" valor={abierto.deposito} color="var(--color-tab-tarjetas)"/>}
           <Linea label="− Gastos de Julieta por transferencia" valor={abierto.gastosJulieta} color="var(--color-tab-gastos)"/>
-          <Linea label="= Saldo esperado a hoy" valor={abierto.esperado} bold/>
+          <Linea label="= Saldo estimado a hoy (calculado)" valor={abierto.esperado} bold/>
           <div className="px-4 py-2 text-[10px] text-accent-strong bg-[#FFFBF5]">La diferencia se calcula cuando Julieta declare su saldo real.</div>
         </div>
       )}
@@ -76,14 +76,15 @@ export function ConciliacionEfectivoDetalle({ conciliacion }) {
   const filas = (x, titulo, esAbierto) => (
     <div className={esAbierto ? 'border-t-2 border-border-soft' : ''}>
       <div className={`px-4 py-2 text-[11px] font-bold uppercase tracking-wide ${esAbierto ? 'bg-[#FFFBF5] text-accent-strong' : 'bg-paper text-muted'}`}>{titulo}</div>
-      <Linea label="Efectivo anterior declarado" valor={x.saldoIni}/>
-      <Linea label="+ Bruto Uber/DiDi" valor={x.bruto} color="var(--color-german)"/>
-      {x.gastosGermanTransf > 0 && <Linea label="− Gastos de Germán por transferencia (ya salen del bruto)" valor={x.gastosGermanTransf} color="var(--color-tab-gastos)"/>}
-      <Linea label="− Transferido a la Uala" valor={x.transferido} color="var(--color-tab-tarjetas)"/>
+      <Linea label={esAbierto ? 'Efectivo declarado' : 'Efectivo anterior declarado'} valor={x.saldoIni}/>
+      {!esAbierto && <Linea label="+ Bruto Uber/DiDi" valor={x.bruto} color="var(--color-german)"/>}
+      {!esAbierto && x.gastosGermanTransf > 0 && <Linea label="− Gastos de Germán por transferencia (ya salen del bruto)" valor={x.gastosGermanTransf} color="var(--color-tab-gastos)"/>}
+      {!esAbierto && <Linea label="− Transferido a la Uala" valor={x.transferido} color="var(--color-tab-tarjetas)"/>}
       {x.deposito > 0 && <Linea label="− Depositado en la Uala (fin de mes)" valor={x.deposito} color="var(--color-tab-tarjetas)"/>}
       <Linea label="− Gastos en efectivo de Germán" valor={x.gastosEfectivoGerman} color="var(--color-tab-gastos)"/>
       <Linea label="− Gastos en efectivo de Julieta" valor={x.gastosEfectivoJulieta} color="var(--color-tab-gastos)"/>
-      <Linea label={esAbierto ? '= Efectivo esperado a hoy' : '= Efectivo esperado'} valor={x.esperado} bold/>
+      <Linea label={esAbierto ? '= Efectivo estimado a hoy (calculado)' : '= Efectivo esperado'} valor={x.esperado} bold/>
+      {esAbierto && <div className="px-4 py-1.5 text-[10px] text-muted-light leading-relaxed">Estimación: no suma lo ganado en Uber/DiDi (se reconoce al declarar). No es una declaración.</div>}
       {!esAbierto && <Linea label="Efectivo declarado" valor={x.saldoReal} bold/>}
       {!esAbierto && <DiferenciaBox diferencia={x.diferencia} etiqueta="Diferencia de efectivo"/>}
     </div>
