@@ -141,106 +141,157 @@ function doGet(e) {
 
 // ── doPost ────────────────────────────────────────────────────────────
 function doPost(e) {
+  const lock = LockService.getScriptLock();
   try {
+    // Evita dos guardados simultáneos pisándose entre sí.
+    lock.waitLock(15000);
+
     const payload = JSON.parse(e.postData.contents);
-    const allData          = payload.allData          || {};
-    const categories       = payload.categories       || {};
-    const uberDiDi          = payload.uberDiDi         || [];
-    const gastosRecurrentes = payload.gastosRecurrentes || {};
-    const saldoJulieta     = payload.saldoJulieta      || {};
-    const dolarTarjeta     = payload.dolarTarjeta      || {};
-    const ahorroMovimientos = payload.ahorroMovimientos || [];
-    const totalesTarjetas  = payload.totalesTarjetas   || {}; // { "2026-08": { icbc: 123, bna: 456 } }
+    const allData           = payload.allData           || {};
+    const categories        = payload.categories        || {};
+    const uberDiDi          = payload.uberDiDi          || [];
+    const gastosRecurrentes = payload.gastosRecurrentes  || {};
+    const saldoJulieta      = payload.saldoJulieta       || {};
+    const dolarTarjeta      = payload.dolarTarjeta       || {};
+    const ahorroMovimientos = payload.ahorroMovimientos  || [];
+    const totalesTarjetas   = payload.totalesTarjetas    || {};
 
-    writeAppData({ monthly:allData, categories, uberDiDi, gastosRecurrentes, saldoJulieta, dolarTarjeta, ahorroMovimientos });
+    // Guardado principal: una sola escritura al dato persistente.
+    writeAppData({
+      monthly: allData,
+      categories,
+      uberDiDi,
+      gastosRecurrentes,
+      saldoJulieta,
+      dolarTarjeta,
+      ahorroMovimientos
+    });
 
-    const ss=SpreadsheetApp.openById(SHEET_ID);
+    // La hoja Control es un resumen derivado. Se reconstruye en bloque,
+    // evitando una lectura/escritura de Sheets por cada mes y los insertRowBefore
+    // repetidos que hacían lento el guardado.
+    actualizarControlEnBloque(allData, uberDiDi, totalesTarjetas);
 
-    // Leer Registro Diario para poder descontar los gastos de Julieta vía transferencia
-    // del ingreso de Germán (esa plata ya se gastó, no es ahorro disponible).
-    const zapiaData = leerRegistroDiario(ss);
-
-    let sheet=ss.getSheetByName(SHEET_CONTROL);
-    if(!sheet) sheet=ss.insertSheet(SHEET_CONTROL);
-
-    // Encabezados: se reescriben siempre (no solo la primera vez), así si el
-    // esquema de columnas cambia entre versiones del script, la hoja no queda
-    // con textos de encabezado desactualizados mezclados con datos nuevos.
-    const hr=sheet.getRange(1,1,1,HEADERS_CONTROL.length);
-    hr.setValues([HEADERS_CONTROL]);
-    hr.setFontWeight("bold").setBackground("#1A365D").setFontColor("#FFFFFF").setHorizontalAlignment("center").setWrap(true);
-    sheet.setFrozenRows(1); sheet.setRowHeight(1,40);
-    [130,110,120,110,100,110,100,90,90,90,120,110,120,120,140].forEach((w,i)=>sheet.setColumnWidth(i+1,w));
-
-    const now=new Date().toLocaleString("es-AR");
-
-    for (const key of Object.keys(allData).sort()) {
-      const [year,month]=key.split("-");
-      const mesLabel=`${MESES[parseInt(month)-1]} ${year}`;
-      const d=allData[key];
-
-      // Ingreso de Germán = (transferencias − gastos de Julieta vía transferencia en Zapia) + efectivo cierre de mes
-      const enMes = uberDiDi.filter(r=>r.fecha&&r.fecha.slice(0,7)===key);
-      const transferencias = enMes.filter(r=>r.transferencia>0).reduce((s,r)=>s+r.transferencia,0);
-      const cierreMes      = enMes.filter(r=>r.efectivoCierreMes>0).reduce((s,r)=>s+r.efectivoCierreMes,0);
-      const gastosJulietaTransf = zapiaData
-        .filter(r=>r.fecha&&r.fecha.slice(0,7)===key&&r.quien==="Julieta"&&r.medio==="transferencia")
-        .reduce((s,r)=>s+r.costo,0);
-      const germanIncome = Math.max(0, transferencias - gastosJulietaTransf) + cierreMes;
-
-      const julieta   = parseFloat(d.ingresos?.julieta)||0;
-      const totalIng  = julieta + germanIncome;
-
-      // Si la app mandó totales calculados de Tarjetas para este mes, usarlos; si no, usar lo manual
-      const tCard = totalesTarjetas[key] || {};
-      const icbc      = tCard.icbc  !== undefined ? tCard.icbc : (parseFloat(d.gastos?.icbc)||0);
-      const bna       = tCard.bna   !== undefined ? tCard.bna  : (parseFloat(d.gastos?.bna)||0);
-      const prestamos = parseFloat(d.gastos?.prestamos)||0;
-      const nicolas   = parseFloat(d.gastos?.nicolas)||0;
-      const segundo   = parseFloat(d.gastos?.segundo)||0;
-      const alquiler  = parseFloat(d.gastos?.alquiler)||0;
-      const totalGas  = icbc+bna+prestamos+nicolas+segundo+alquiler;
-      const deuda     = parseFloat(d.deuda_anterior)||0;
-      const egresos   = totalGas+deuda;
-      const saldo     = totalIng-egresos;
-
-      const rowData=[mesLabel,julieta,germanIncome,totalIng,icbc,bna,prestamos,nicolas,segundo,alquiler,totalGas,deuda,egresos,saldo,now];
-
-      const sd=sheet.getDataRange().getValues();
-      let tr=-1;
-      for(let i=1;i<sd.length;i++){if(sd[i][0]===mesLabel){tr=i+1;break;}}
-
-      if(tr>0){
-        sheet.getRange(tr,1,1,rowData.length).setValues([rowData]);
-      } else {
-        const kn=parseInt(year)*100+parseInt(month); let ia=sheet.getLastRow()+1;
-        for(let i=1;i<sd.length;i++){
-          const p=String(sd[i][0]).split(" ");
-          if(p.length===2){const mi=MESES.indexOf(p[0]);const cn=parseInt(p[1])*100+mi+1;if(cn>kn){ia=i+1;break;}}
-        }
-        sheet.insertRowBefore(ia); sheet.getRange(ia,1,1,rowData.length).setValues([rowData]);
-      }
-    }
-
-    const lr=sheet.getLastRow();
-    if(lr>1){
-      sheet.getRange(2,2,lr-1,12).setNumberFormat("$#,##0").setHorizontalAlignment("right");
-      for(let r=2;r<=lr;r++){
-        const c=sheet.getRange(r,14); c.setNumberFormat("$#,##0").setFontWeight("bold");
-        const v=c.getValue(); c.setFontColor(v>0?"#276749":v<0?"#C53030":"#718096");
-      }
-      sheet.getRange(1,2,1,3).setBackground("#276749");
-      sheet.getRange(1,5,1,7).setBackground("#C53030");
-      sheet.getRange(1,12,1,3).setBackground("#744210");
-      sheet.getRange(1,14,1,2).setBackground("#2B6CB0");
-    }
-
-    return ContentService.createTextOutput(JSON.stringify({status:"ok",meses:Object.keys(allData).length}))
-                         .setMimeType(ContentService.MimeType.JSON);
+    return ContentService
+      .createTextOutput(JSON.stringify({status:"ok", meses:Object.keys(allData).length}))
+      .setMimeType(ContentService.MimeType.JSON);
   } catch(err) {
-    return ContentService.createTextOutput(JSON.stringify({status:"error",msg:err.toString()}))
-                         .setMimeType(ContentService.MimeType.JSON);
+    return ContentService
+      .createTextOutput(JSON.stringify({status:"error", msg:err.toString()}))
+      .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    try { lock.releaseLock(); } catch(e) {}
   }
+}
+
+// Actualiza "Control 2026" en operaciones por bloque.
+// Mantiene el mismo resultado que la versión anterior, pero evita llamadas
+// repetidas a Google Sheets dentro del bucle de meses.
+function actualizarControlEnBloque(allData, uberDiDi, totalesTarjetas) {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  let sheet = ss.getSheetByName(SHEET_CONTROL);
+  if (!sheet) sheet = ss.insertSheet(SHEET_CONTROL);
+
+  const zapiaData = leerRegistroDiario(ss);
+  const keys = Object.keys(allData).sort();
+  const now = new Date().toLocaleString("es-AR");
+
+  const rows = keys.map(key => {
+    const parts = key.split("-");
+    const year = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10);
+    const mesLabel = `${MESES[month-1]} ${year}`;
+    const d = allData[key] || {};
+
+    // Mantener la lógica histórica de Control 2026:
+    // transferencias de Uber/DiDi + efectivo de cierre,
+    // descontando gastos de Julieta vía transferencia.
+    const enMes = uberDiDi.filter(r => r.fecha && r.fecha.slice(0,7) === key);
+    const transferencias = enMes
+      .filter(r => r.transferencia > 0)
+      .reduce((s,r) => s + (Number(r.transferencia) || 0), 0);
+    const cierreMes = enMes
+      .filter(r => r.efectivoCierreMes > 0)
+      .reduce((s,r) => s + (Number(r.efectivoCierreMes) || 0), 0);
+    const gastosJulietaTransf = zapiaData
+      .filter(r => r.fecha && r.fecha.slice(0,7) === key && r.quien === "Julieta" && r.medio === "transferencia")
+      .reduce((s,r) => s + r.costo, 0);
+    const germanIncome = Math.max(0, transferencias - gastosJulietaTransf) + cierreMes;
+
+    const julieta = parseFloat(d.ingresos?.julieta) || 0;
+    const totalIng = julieta + germanIncome;
+
+    const tCard = totalesTarjetas[key] || {};
+    const icbc = tCard.icbc !== undefined ? tCard.icbc : (parseFloat(d.gastos?.icbc) || 0);
+    const bna = tCard.bna !== undefined ? tCard.bna : (parseFloat(d.gastos?.bna) || 0);
+    const prestamos = parseFloat(d.gastos?.prestamos) || 0;
+    const nicolas = parseFloat(d.gastos?.nicolas) || 0;
+    const segundo = parseFloat(d.gastos?.segundo) || 0;
+    const alquiler = parseFloat(d.gastos?.alquiler) || 0;
+    const totalGas = icbc + bna + prestamos + nicolas + segundo + alquiler;
+    const deuda = parseFloat(d.deuda_anterior) || 0;
+    const egresos = totalGas + deuda;
+    const saldo = totalIng - egresos;
+
+    return [mesLabel, julieta, germanIncome, totalIng, icbc, bna,
+            prestamos, nicolas, segundo, alquiler, totalGas, deuda,
+            egresos, saldo, now];
+  });
+
+  // Encabezados y formato estructural.
+  const hr = sheet.getRange(1,1,1,HEADERS_CONTROL.length);
+  hr.setValues([HEADERS_CONTROL]);
+  hr.setFontWeight("bold")
+    .setBackground("#1A365D")
+    .setFontColor("#FFFFFF")
+    .setHorizontalAlignment("center")
+    .setWrap(true);
+  sheet.setFrozenRows(1);
+  sheet.setRowHeight(1,40);
+
+  // El contenido de Control es totalmente derivado: se reemplaza en bloque.
+  const oldLastRow = sheet.getLastRow();
+  if (oldLastRow > 1) {
+    sheet.getRange(2,1,oldLastRow-1,HEADERS_CONTROL.length).clearContent();
+  }
+  if (rows.length) {
+    sheet.getRange(2,1,rows.length,HEADERS_CONTROL.length).setValues(rows);
+  }
+
+  const lastRow = Math.max(2, rows.length + 1);
+  if (rows.length) {
+    sheet.getRange(2,2,rows.length,12)
+      .setNumberFormat("$#,##0")
+      .setHorizontalAlignment("right");
+    sheet.getRange(2,14,rows.length,1)
+      .setNumberFormat("$#,##0")
+      .setFontWeight("bold");
+
+    const saldos = rows.map(r => {
+      const v = Number(r[13]) || 0;
+      return [v > 0 ? "#276749" : v < 0 ? "#C53030" : "#718096"];
+    });
+    // Google Sheets no permite setFontColor con una matriz simple; aplicamos
+    // por bloques según el signo, evitando recorrer celda por celda cuando es posible.
+    const positivos = [], negativos = [], ceros = [];
+    saldos.forEach((c,i) => {
+      if (c[0] === "#276749") positivos.push(i+2);
+      else if (c[0] === "#C53030") negativos.push(i+2);
+      else ceros.push(i+2);
+    });
+    positivos.forEach(r => sheet.getRange(r,14).setFontColor("#276749"));
+    negativos.forEach(r => sheet.getRange(r,14).setFontColor("#C53030"));
+    ceros.forEach(r => sheet.getRange(r,14).setFontColor("#718096"));
+  }
+
+  // Una sola configuración de anchos, fuera del bucle de meses.
+  [130,110,120,110,100,110,100,90,90,90,120,110,120,120,140]
+    .forEach((w,i) => sheet.setColumnWidth(i+1,w));
+
+  sheet.getRange(1,2,1,3).setBackground("#276749");
+  sheet.getRange(1,5,1,7).setBackground("#C53030");
+  sheet.getRange(1,12,1,3).setBackground("#744210");
+  sheet.getRange(1,14,1,2).setBackground("#2B6CB0");
 }
 
 // ══════════════════════════════════════════════════════════════════════
