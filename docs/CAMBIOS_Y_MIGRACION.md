@@ -1,3 +1,21 @@
+# v7.2 — Principal rediseñado y ciclo de sueldo
+
+**Pantalla Principal.** Dos botones grandes arriba (MES y CONTROL). Historial, Ahorros y Cierre pasan a tres botones grandes al final y abren su pantalla con "← Volver". En MES, de arriba hacia abajo:
+Disponibilidad familiar (ya descontada, con Ualá y Efectivo debajo) → Ingresos familiares (sueldo de Julieta y saldo de Ualá) → "Vencen en {mes}" → editar importes → Déficit/Superávit → botones finales.
+Se quitaron la cobertura del mes siguiente, el bloque de vencidas aparte, el resultado mensual de MES (sigue en Historial y Cierre), el acceso directo a ahorro y todos los textos aclaratorios.
+
+**Ciclo de sueldo (`calcularCiclo` en motor.js, expuesto como `situacion.ciclo`).**
+- Julieta cobra el día 1 (`estadoSueldo`), siempre el mismo importe (sueldo recurrente).
+- El sueldo es una bolsa que paga los fijos que vencen en su mes (las tarjetas cuentan en el mes en que vencen). El ciclo es el del primer mes con algún fijo impago: el sueldo siguiente entra recién cuando se paga el último fijo.
+- Cada fijo pagado resta de la bolsa, en el orden en que se marcó; con la bolsa en 0, lo que falta baja la Ualá, solo si el pago es posterior a la última declaración de Julieta.
+- Ualá = último saldo declarado (cualquier fecha) − gastos de Julieta por transferencia posteriores − lo que sacaron los fijos (+ depósito de efectivo). Puede quedar negativa. No suma las transferencias de Germán: la diferencia contra la próxima declaración es el gasto hormiga.
+- Efectivo = último declarado − gastos en efectivo posteriores.
+- Déficit/superávit = sueldo restante + Ualá + efectivo − fijos impagos del ciclo.
+
+**No cambia:** backend, formato de datos guardados, sincronización, Control, Cierre, conciliaciones. Tests: `tests/ciclo.test.js` (nuevo) y dos aserciones de `motor.test.js` adaptadas al cobro el día 1.
+
+---
+
 # v7.1.1 — Fechas sin corrimiento y saldos declarado vs. estimado
 
 **Fechas (causa y arreglo).** Sheets entrega las celdas de fecha como medianoche EN LA ZONA DE LA PLANILLA; el Apps Script las formateaba con

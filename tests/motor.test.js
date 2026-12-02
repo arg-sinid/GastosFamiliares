@@ -232,11 +232,10 @@ test('D2: falta = obligaciones − disponibilidad real − sueldo previsto (comp
   const s = sitD2(datosD2()), c = s.cobertura;
   assert.equal(s.disponibilidad.total, 790000); assert.equal(c.disponible, 790000);           // el sueldo NO suma a la disponibilidad
   assert.equal(c.sueldoPrevisto.monto, 1000000); assert.equal(c.sueldoPrevisto.mesSueldo, '2026-11');
-  assert.equal(c.sueldoPrevisto.estado, 'pendiente'); assert.equal(c.sueldoPrevisto.fechaCobro, '2026-11-30');
+  assert.equal(c.sueldoPrevisto.estado, 'cobrado'); assert.equal(c.sueldoPrevisto.fechaCobro, '2026-11-01');   // cobra el día 1
   assert.equal(c.balance, 790000 + 1000000 - 1100000); assert.equal(c.alcanza, true); assert.equal(c.falta, 0);
   const sin = sitD2(datosD2({ monthly:{ '2026-10': { gastos:{ prestamos:'50000' } } }, saldoJulieta:{ '2026-11-01':100000 }, uberDiDi:[] })).cobertura;
   assert.equal(sin.sueldoPrevisto.monto, 0); assert.equal(sin.falta, 1100000 - 100000); assert.equal(sin.alcanza, false);
-  assert.equal(sitD2(datosD2(), '2026-11-30').cobertura.sueldoPrevisto.estado, 'cobrado');
 });
 
 test('D2: lo vencido e impago de meses anteriores va en un bloque aparte con su total y NO entra en la cobertura', () => {
@@ -319,8 +318,8 @@ test('E: cobertura del mes siguiente (obligaciones de ese mes − disponibilidad
   assert.equal(s.cobertura.obligaciones.total, s.obligaciones.totales.mesSiguiente.total);
   assert.equal(s.cobertura.balance, s.cobertura.disponible + s.cobertura.sueldoPrevisto.monto - s.cobertura.obligaciones.total);
   const sq = estadoSueldo({ monto: 1000000, mesKey: '2026-11', hoyStr: '2026-11-08' });
-  assert.equal(sq.estado, 'pendiente'); assert.equal(sq.fechaCobro, '2026-11-30');
-  assert.equal(estadoSueldo({ monto: 1, mesKey: '2026-11', hoyStr: '2026-11-30' }).estado, 'cobrado');
+  assert.equal(sq.estado, 'cobrado'); assert.equal(sq.fechaCobro, '2026-11-01');      // Julieta cobra el día 1
+  assert.equal(estadoSueldo({ monto: 1, mesKey: '2026-12', hoyStr: '2026-11-30' }).estado, 'pendiente');
 });
 
 test('E: el cierre guarda una foto y las tablas de Google Sheets salen del mismo motor', () => {

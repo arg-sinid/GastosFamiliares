@@ -135,20 +135,6 @@ function ObligacionRow({ o, etiquetas, onPagar, onDeshacer, onAbrir }) {
   );
 }
 
-function SeccionObligaciones({ titulo, color, lista, total, nota, ...props }) {
-  if (!lista.length) return null;
-  return (
-    <div>
-      <div className="px-4 py-2 flex justify-between items-center bg-paper border-t-2 border-border-soft">
-        <span className={`text-[11px] font-extrabold uppercase tracking-wide ${color}`}>{titulo}</span>
-        <span className={`text-[12px] font-extrabold tabular-nums ${color}`}>{$$(total)}</span>
-      </div>
-      {nota && <div className="px-4 py-1 text-[10px] text-muted-light bg-paper">{nota}</div>}
-      {lista.map(o => <ObligacionRow key={o.id} o={o} {...props}/>)}
-    </div>
-  );
-}
-
 // Detalle de un gasto fijo (Nicolás, Segundo, Préstamos, Alquiler…): en qué se compone y a qué categoría va cada parte.
 function DetalleFijoModal({ titulo, mesLabel, items, montoFijo, categorias, hayAnterior, onSave, onUsarSuma, onCopiarAnterior, onClose }) {
   const [concepto, setConcepto] = useState('');
@@ -208,26 +194,6 @@ function DetalleFijoModal({ titulo, mesLabel, items, montoFijo, categorias, hayA
   );
 }
 
-// Un fondo (Uala o efectivo): arriba el saldo DECLARADO (dato real, con su fecha); abajo, si hubo movimientos
-// posteriores, el ESTIMADO con su fecha, marcado como calculado.
-function CajaSaldo({ titulo, f, fd, detalle, aviso }) {
-  const dec = f && f.declarado, est = f && f.estimado, av = est && aviso(est);
-  return (
-    <div className="bg-white/10 rounded-lg px-3 py-2">
-      <div className="text-[10px] opacity-80">{titulo} · declarado{dec ? ` el ${fd(dec.fecha)}` : ''}</div>
-      <div className="text-[16px] font-extrabold tabular-nums">{dec ? $$(dec.valor) : '—'}</div>
-      {f && (f.conMovimientos ? (
-        <div className="mt-1.5 pt-1.5 border-t border-white/20">
-          <div className="text-[10px] font-bold text-[#FBD38D]">Estimado al {fd(est.fecha)} · calculado</div>
-          <div className="text-[15px] font-bold tabular-nums">{$$(est.valor)} <span className="text-[10px] font-normal opacity-80">({f.diferencia < 0 ? '−' : '+'}{$$(Math.abs(f.diferencia))})</span></div>
-          {detalle(est).map((t, i) => <div key={i} className="text-[10px] opacity-75 leading-snug">{t}</div>)}
-        </div>
-      ) : <div className="text-[10px] opacity-60 mt-1">Sin movimientos posteriores</div>)}
-      {av && <div className="text-[10px] text-[#FBD38D] leading-snug mt-1">{av}</div>}
-    </div>
-  );
-}
-
 export default function ControlGastos({ appData, saveData, zapiaData, tarjetasData, tarjetasProv, syncing, syncStatus, syncMsg, backendInfo, onRetry, onRefresh, usuario, metaAhorro, onOpenSettings, ocultar, onToggleOcultar, onIrATarjeta }) {
   const today = new Date();
   const currentKey = getKey(today);
@@ -243,9 +209,6 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
   const [detalleFijo, setDetalleFijo] = useState(null);
   const [nuevoFijo, setNuevoFijo] = useState(null);
   const [verUala, setVerUala] = useState(false);
-  const [verPagadas, setVerPagadas] = useState(false);
-  const [verCob, setVerCob] = useState(true);
-  const [verVencAnt, setVerVencAnt] = useState(false);
   const [editarImportes, setEditarImportes] = useState(false);
 
   const allData = appData.monthly || {};
@@ -262,7 +225,7 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
   const appCalc = edit && edit.key === selKey ? { ...appData, monthly: { ...allData, [selKey]: edit.data } } : appData;
   const situ = construirSituacion({ appData: appCalc, zapiaData, tarjetasData, tarjetasProvisorias: tarjetasProv || [], mesKey: selKey, hoyStr });
   const mesEdit = situ.mes, totalesTarjetas = situ.totalesTarjetas;
-  const { disponibilidad: disp, obligaciones: ob, resultado: res, cobertura, saldos: sd } = situ;
+  const { disponibilidad: disp, obligaciones: ob } = situ;
   const fd = f => fmtDate(new Date(f + 'T12:00:00'));
   const esMesActual = selKey === currentKey;
 
@@ -353,7 +316,30 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
   const btnBg = savedOk ? 'bg-positive' : syncStatus==='error' ? 'bg-negative' : saving||syncing ? 'bg-muted-light' : 'bg-tab-tarjetas';
   const btnTx = savedOk ? '✓  Guardado y sincronizado' : syncStatus==='error' ? '✗  No se pudo sincronizar — reintentá' : saving||syncing ? '☁️  Guardando...' : '💾  Guardar importes y sincronizar';
   const meta = n(metaAhorro);
-  const TABS = [['mes','📅 Mes'],['historial','📊 Historial'],['ahorros','💰 Ahorros'],['control','📊 Control'],['cierre','🧮 Cierre']];
+  const SUBTITULOS = { historial:'📊 Historial', ahorros:'💰 Ahorros', cierre:'🧮 Cierre' };
+  const cic = situ.ciclo;
+  const mn = k => fmtKey(k).split(' ')[0].toLowerCase();
+  // Principal del mes actual: Ualá y efectivo YA DESCONTADOS (ciclo de sueldo). Meses pasados: lo declarado al cierre.
+  const uVal = esMesActual ? (cic.uala ? cic.uala.valor : null) : (disp.uala ? disp.uala.valor : null);
+  const eVal = esMesActual ? (cic.efectivo ? cic.efectivo.valor : null) : (disp.efectivo ? disp.efectivo.valor : null);
+  const fechaUala = esMesActual ? cic.uala?.fecha : disp.uala?.fecha;
+  const hayDisp = uVal !== null || eVal !== null;
+  const totalDisp = (uVal || 0) + (eVal || 0);
+  const sueldoInfo = esMesActual ? cic.sueldo : situ.ingresos.sueldo;
+  const mesLista = esMesActual ? cic.mes : selKey;
+  const itemsLista = esMesActual ? cic.items : obligacionesMes;
+  const faltaPagar = esMesActual ? cic.pendientes : obligacionesMes.filter(o => !o.pagado).reduce((t, o) => t + o.monto, 0);
+  const rojo = v => v !== null && v < 0 ? 'text-[#FEB2B2]' : '';
+  const botonesFinales = (
+    <div className="grid grid-cols-3 gap-2.5 mt-1 mb-2">
+      {[['historial','📊','Historial'],['ahorros','💰','Ahorros'],['cierre','🧮','Cierre']].map(([k, e, l]) => (
+        <button key={k} onClick={() => { setTab(k); window.scrollTo?.(0, 0); }}
+          className="py-5 rounded-2xl border-none bg-white shadow-sm flex flex-col items-center gap-1 cursor-pointer touch-manipulation">
+          <span className="text-2xl">{e}</span><span className="text-[12px] font-extrabold text-ink">{l}</span>
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div className="max-w-[640px] mx-auto p-4 bg-paper min-h-[calc(100vh-70px)]">
@@ -384,95 +370,43 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
         </div>
       )}
 
-      {/* Selector de período: vale para TODAS las pestañas de Principal */}
+      {/* Selector de período: vale para todas las pantallas de Principal */}
       <select value={selKey} onChange={e=>{setSelKey(e.target.value);setEdit(null);}}
         className="w-full px-3.5 py-2.5 rounded-lg border-[1.5px] border-border text-sm mb-3 bg-white text-ink font-semibold cursor-pointer">
         {monthOpts(today).map(k=><option key={k} value={k}>{fmtKey(k)}{k===currentKey?' — actual':''}{allData[k]?' ✓':''}</option>)}
       </select>
 
-      <div className="flex bg-border-soft rounded-xl p-1 mb-4.5 gap-0.5 overflow-x-auto">
-        {TABS.map(([k,label]) => (
-          <button key={k} onClick={() => setTab(k)}
-            className={`flex-1 whitespace-nowrap px-2 py-2.5 border-none rounded-lg cursor-pointer font-bold text-[11px] touch-manipulation
-              ${tab===k ? 'bg-white text-tab-tarjetas shadow-sm' : 'bg-transparent text-muted'}`}>{label}</button>
-        ))}
-      </div>
+      {(tab==='mes' || tab==='control') ? (
+        <div className="grid grid-cols-2 gap-2.5 mb-4.5">
+          {[['mes','MES'],['control','CONTROL']].map(([k,label]) => (
+            <button key={k} onClick={() => setTab(k)}
+              className={`py-4 border-none rounded-2xl cursor-pointer font-extrabold text-base tracking-wide touch-manipulation ${tab===k ? 'bg-tab-tarjetas text-white shadow-md' : 'bg-white text-muted shadow-sm'}`}>{label}</button>
+          ))}
+        </div>
+      ) : (
+        <div className="flex items-center gap-3 mb-4.5">
+          <button onClick={() => setTab('mes')} className="px-4 py-2.5 border-none rounded-xl bg-white shadow-sm font-bold text-[13px] text-ink cursor-pointer touch-manipulation">← Volver</button>
+          <div className="font-extrabold text-base text-ink">{SUBTITULOS[tab]}</div>
+        </div>
+      )}
 
       {tab==='mes' && (
         <>
-          {/* A. Disponibilidad familiar: saldos REALES declarados. No suma ingresos, transferencias ni sueldo pendiente. */}
+          {/* A. Disponibilidad familiar: Ualá + efectivo ya descontados */}
           <div className="bg-ink text-white rounded-2xl px-5 py-4 mb-3.5 shadow-md">
-            <div className="text-[11px] font-bold uppercase tracking-wide opacity-80">Disponibilidad familiar · declarada{esMesActual ? '' : ' (al cierre del mes)'}</div>
-            <div className="text-[34px] font-extrabold tracking-tight tabular-nums mt-1">{(disp.uala || disp.efectivo) ? $$(disp.total) : '—'}</div>
-            {(sd.uala || sd.efectivo) && sd.diferencia !== 0 && (
-              <div className="text-[12px] mt-0.5 text-[#FBD38D]">
-                Estimado al {fd(sd.hastaFecha)}: <strong className="tabular-nums">{$$(sd.totalEstimado)}</strong> ({sd.diferencia < 0 ? '−' : '+'}{$$(Math.abs(sd.diferencia))} desde lo declarado) · calculado, no declarado
-              </div>
-            )}
+            <div className="text-[11px] font-bold uppercase tracking-wide opacity-80">Disponibilidad familiar{esMesActual ? '' : ' (al cierre del mes)'}</div>
+            <div className={`text-[34px] font-extrabold tracking-tight tabular-nums mt-1 ${rojo(hayDisp ? totalDisp : null)}`}>{hayDisp ? neg(totalDisp) : '—'}</div>
             <div className="grid grid-cols-2 gap-2 mt-2">
-              <CajaSaldo titulo="Uala" f={sd.uala} fd={fd}
-                detalle={e => [e.transferencias > 0 && `+ transferencias ${$$(e.transferencias)}`, e.deposito > 0 && `+ depósito ${$$(e.deposito)}`, e.gastosJulieta > 0 && `− gastos de Julieta por transferencia ${$$(e.gastosJulieta)}`].filter(Boolean)}
-                aviso={e => e.gastosGermanTransf > 0 ? `Gastos de Germán por transferencia (${$$(e.gastosGermanTransf)}) no bajan la Uala: salen del bruto antes de transferir.` : null}/>
-              <CajaSaldo titulo="Efectivo" f={sd.efectivo} fd={fd}
-                detalle={e => [e.gastosEfectivoGerman > 0 && `− gastos en efectivo de Germán ${$$(e.gastosEfectivoGerman)}`, e.gastosEfectivoJulieta > 0 && `− gastos en efectivo de Julieta ${$$(e.gastosEfectivoJulieta)}`, e.deposito > 0 && `− depósito a la Uala ${$$(e.deposito)}`].filter(Boolean)}
-                aviso={() => null}/>
+              <div className="bg-white/10 rounded-lg px-3 py-2">
+                <div className="text-[10px] opacity-80">Ualá</div>
+                <div className={`text-[16px] font-extrabold tabular-nums ${rojo(uVal)}`}>{uVal !== null ? neg(uVal) : '—'}</div>
+              </div>
+              <div className="bg-white/10 rounded-lg px-3 py-2">
+                <div className="text-[10px] opacity-80">Efectivo</div>
+                <div className={`text-[16px] font-extrabold tabular-nums ${rojo(eVal)}`}>{eVal !== null ? neg(eVal) : '—'}</div>
+              </div>
             </div>
-            <div className="text-[10px] opacity-70 mt-2 leading-relaxed">Lo declarado es plata real y no cambia al cargar gastos. El estimado parte de la última declaración de cada fondo y descuenta solo los movimientos posteriores, cada uno de su medio de pago. No incluye el sueldo previsto ni lo ganado en Uber/DiDi.</div>
           </div>
-
-          {/* A2. Cobertura del mes siguiente: solo lo que vence ese mes, restando disponibilidad real y sueldo previsto */}
-          {esMesActual && (() => {
-            const c = cobertura, mn = k => fmtKey(k).split(' ')[0].toLowerCase(), sp = c.sueldoPrevisto;
-            const Fila = ({ signo, label, sub, valor, cls }) => (
-              <div className="flex justify-between items-start gap-3 px-4 py-2 border-t border-border-soft">
-                <div className="min-w-0">
-                  <div className="text-[13px] text-ink font-semibold">{signo ? <span className="text-muted-light mr-1">{signo}</span> : null}{label}</div>
-                  {sub && <div className="text-[11px] text-muted-light leading-snug">{sub}</div>}
-                </div>
-                <span className={`text-[13px] font-bold tabular-nums shrink-0 ${cls || 'text-ink'}`}>{valor}</span>
-              </div>
-            );
-            return (
-              <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
-                <div className="bg-tab-principal text-white px-4 py-2.5 font-bold text-[13px] flex justify-between">
-                  <span>🧭 Cobertura de {mn(c.mes)}</span><span className="text-[11px] opacity-80 font-normal">solo lo que vence en {mn(c.mes)}</span>
-                </div>
-                <Fila label={`Obligaciones de ${mn(c.mes)}`} valor={$$(c.obligaciones.total)}
-                  sub={[c.obligaciones.definitivo > 0 && `definitivas ${$$(c.obligaciones.definitivo)}`, c.obligaciones.temporal > 0 && `temporales ${$$(c.obligaciones.temporal)}`, c.obligaciones.estimado > 0 && `estimadas ${$$(c.obligaciones.estimado)}`].filter(Boolean).join(' · ') || 'No hay obligaciones cargadas para ese mes'}/>
-                <Fila signo="−" label="Disponibilidad real" valor={$$(c.disponible)} cls="text-positive"
-                  sub={`Uala ${disp.uala ? $$(disp.uala.valor) : '—'} + efectivo ${disp.efectivo ? $$(disp.efectivo.valor) : '—'} (declarados)`}/>
-                <Fila signo="−" label={`Sueldo previsto de Julieta (${mn(sp.mesSueldo)})`} valor={sp.monto > 0 ? $$(sp.monto) : '—'} cls="text-muted"
-                  sub={sp.estado === 'cobrado' ? `Se cobró el ${fmtDate(new Date(sp.fechaCobro+'T12:00:00'))}; va a la cuenta ICBC, no está en la disponibilidad` : `Todavía no cobrado: se cobra el ${fmtDate(new Date(sp.fechaCobro+'T12:00:00'))}. No es dinero disponible hoy`}/>
-                <div className={`flex justify-between items-center px-4 py-3 border-t-2 ${c.alcanza ? 'bg-positive-soft border-[#9AE6B4]' : 'bg-negative-soft border-[#F5B4A8]'}`}>
-                  <span className={`text-[13px] font-extrabold ${c.alcanza ? 'text-positive' : 'text-negative'}`}>{c.alcanza ? '✓ Alcanza · sobrarían' : '⚠️ Faltarían'}</span>
-                  <span className={`text-xl font-extrabold tabular-nums ${c.alcanza ? 'text-positive' : 'text-negative'}`}>{$$(c.alcanza ? c.balance : c.falta)}</span>
-                </div>
-                {c.items.length > 0 && (
-                  <>
-                    <button onClick={() => setVerCob(v => !v)} className="w-full px-4 py-2 border-none border-t border-border-soft bg-paper text-[11px] font-bold text-muted text-left cursor-pointer touch-manipulation">
-                      {verCob ? '▲' : '▼'} Qué vence en {mn(c.mes)} ({c.items.length})
-                    </button>
-                    {verCob && c.items.map(o => <ObligacionRow key={o.id} o={o} etiquetas={etiquetas} onPagar={marcarPago} onDeshacer={deshacerPago} onAbrir={abrirObligacion}/>)}
-                  </>
-                )}
-                <div className="px-4 py-2 text-[10px] text-muted-light bg-paper border-t border-border-soft leading-relaxed">No incluye meses posteriores ni lo vencido de meses anteriores. Lo temporal y lo estimado se reemplazan por el resumen definitivo cuando llega.</div>
-              </div>
-            );
-          })()}
-
-          {/* A3. Vencidas e impagas de meses anteriores: bloque aparte, no entra en la cobertura */}
-          {esMesActual && ob.vencidasAnteriores.length > 0 && (
-            <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm border-[1.5px] border-[#F5B4A8]">
-              <button onClick={() => setVerVencAnt(v => !v)} className="w-full flex justify-between items-center gap-3 px-4 py-3 border-none bg-negative-soft cursor-pointer text-left touch-manipulation">
-                <div>
-                  <div className="text-[13px] font-extrabold text-negative">⚠️ Vencidas de meses anteriores {verVencAnt ? '▲' : '▼'}</div>
-                  <div className="text-[11px] text-negative/80">{ob.vencidasAnteriores.length} impaga{ob.vencidasAnteriores.length > 1 ? 's' : ''} · tocá para ver cuáles son</div>
-                </div>
-                <span className="text-xl font-extrabold tabular-nums text-negative">{$$(ob.totales.vencidoAnterior)}</span>
-              </button>
-              {verVencAnt && ob.vencidasAnteriores.map(o => <ObligacionRow key={o.id} o={o} etiquetas={etiquetas} onPagar={marcarPago} onDeshacer={deshacerPago} onAbrir={abrirObligacion}/>)}
-            </div>
-          )}
 
           {/* B. Ingresos familiares */}
           <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
@@ -480,20 +414,21 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
             <div className="flex items-center px-4 py-3 border-b border-border-soft">
               <span className="text-lg mr-2.5">👩</span>
               <div className="flex-1">
-                <div className="text-[13px] text-ink font-medium">Sueldo de Julieta</div>
+                <div className="text-[13px] text-ink font-medium">Sueldo de Julieta{esMesActual ? ` · ${mn(cic.mes)}` : ''}</div>
                 <div className="text-[11px] text-muted-light">
-                  {situ.ingresos.sueldo.estado === 'cobrado' ? `Cobrado el ${fmtDate(new Date(situ.ingresos.sueldo.fechaCobro+'T12:00:00'))}` : `Pendiente de cobro · se cobra el ${fmtDate(new Date(situ.ingresos.sueldo.fechaCobro+'T12:00:00'))} (último día hábil)`}
+                  {sueldoInfo.estado === 'cobrado' ? `Cobrado el ${fmtDate(new Date(sueldoInfo.fechaCobro+'T12:00:00'))}` : `Pendiente de cobro · se cobra el ${fmtDate(new Date(sueldoInfo.fechaCobro+'T12:00:00'))}`}
+                  {esMesActual && cic.sueldo.consumido > 0 ? ` · quedan ${$$(cic.sueldo.restante)}` : ''}
                   {sueldoRecurrente ? ' · 🔁 recurrente' : ''}
                 </div>
               </div>
-              <span className={`text-base font-extrabold tabular-nums ${situ.ingresos.sueldo.estado==='cobrado'?'text-positive':'text-muted'}`}>{n(mesEdit.ingresos.julieta) > 0 ? $$(n(mesEdit.ingresos.julieta)) : '—'}</span>
+              <span className={`text-base font-extrabold tabular-nums ${sueldoInfo.estado==='cobrado'?'text-positive':'text-muted'}`}>{sueldoInfo.monto > 0 ? $$(sueldoInfo.monto) : '—'}</span>
             </div>
             <button onClick={() => setVerUala(v => !v)} className="w-full flex justify-between items-center px-4 py-3 bg-positive-soft border-none cursor-pointer text-left touch-manipulation">
               <div className="pr-2">
-                <div className="text-[13px] text-positive font-semibold">👨 Germán · saldo de Uala {verUala ? '▲' : '▼'}</div>
-                <div className="text-[11px] text-muted-light">{disp.uala ? `Declarado por Julieta el ${fmtDate(new Date(disp.uala.fecha+'T12:00:00'))}, tal cual. Tocá para ver la conciliación.` : 'Todavía sin declarar. Tocá para ver el detalle.'}</div>
+                <div className="text-[13px] text-positive font-semibold">👨 Germán · saldo de Ualá {verUala ? '▲' : '▼'}</div>
+                <div className="text-[11px] text-muted-light">{fechaUala ? `Declarado por Julieta el ${fmtDate(new Date(fechaUala+'T12:00:00'))}` : 'Todavía sin declarar'}</div>
               </div>
-              <span className="text-base font-extrabold tabular-nums text-positive">{disp.uala ? $$(disp.uala.valor) : '—'}</span>
+              <span className={`text-base font-extrabold tabular-nums ${uVal !== null && uVal < 0 ? 'text-negative' : 'text-positive'}`}>{uVal !== null ? neg(uVal) : '—'}</span>
             </button>
             {verUala && (
               <div className="border-t border-border-soft">
@@ -503,50 +438,20 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
             )}
           </div>
 
-          {/* C. Gastos fijos y obligaciones: vencidas, pendientes y próximos compromisos estimados */}
+          {/* C. Vencen en el ciclo (mes actual: sigue el ciclo de sueldo; otros meses: ese mes) */}
           <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
-            <div className="bg-negative text-white px-4 py-2.5 font-bold text-[13px] flex justify-between">
-              <span>📤 Gastos fijos y obligaciones</span><span className="text-[11px] opacity-80 font-normal">por vencimiento</span>
+            <div className="bg-negative text-white px-4 py-2.5 font-bold text-[13px] flex justify-between items-center">
+              <span>📤 Vencen en {mn(mesLista)}</span>
+              <span className="text-[12px] font-extrabold tabular-nums">{faltaPagar > 0 ? `faltan ${$$(faltaPagar)}` : '✓ todo pagado'}</span>
             </div>
-            {esMesActual ? (
-              <>
-                <SeccionObligaciones titulo={`Vencen en ${fmtKey(currentKey).split(' ')[0].toLowerCase()}`} color="text-ink" lista={ob.delMes} total={ob.totales.delMes} nota="Incluye lo vencido este mes que sigue impago. Lo de meses anteriores está en su bloque aparte y lo del mes siguiente, en la cobertura." etiquetas={etiquetas} onPagar={marcarPago} onDeshacer={deshacerPago} onAbrir={abrirObligacion}/>
-                <SeccionObligaciones titulo="Más adelante (fuera de la cobertura)" color="text-muted" lista={ob.masAdelante} total={ob.totales.masAdelante} nota="Meses posteriores al siguiente: no cuentan en la cobertura ni en el resultado." etiquetas={etiquetas} onPagar={marcarPago} onDeshacer={deshacerPago} onAbrir={abrirObligacion}/>
-                {ob.delMes.length + ob.masAdelante.length + ob.delMesSiguiente.length + ob.vencidasAnteriores.length === 0 && (
-                  <div className="px-4 py-3 text-[12px] text-muted-light">No hay obligaciones con vencimiento cargado. Poné la fecha (📅) en "Editar importes y vencimientos".</div>
-                )}
-              </>
-            ) : (
-              <SeccionObligaciones titulo={`Obligaciones de ${fmtKey(selKey)}`} color="text-ink" lista={obligacionesMes} total={obligacionesMes.reduce((s,o) => s + o.monto, 0)} etiquetas={etiquetas} onPagar={marcarPago} onDeshacer={deshacerPago} onAbrir={abrirObligacion}/>
+            {itemsLista.length === 0 && (
+              <div className="px-4 py-3 text-[12px] text-muted-light">No hay obligaciones con vencimiento cargado. Poné la fecha (📅) en "Editar importes y vencimientos".</div>
             )}
+            {itemsLista.map(o => <ObligacionRow key={o.id} o={o} etiquetas={etiquetas} onPagar={marcarPago} onDeshacer={deshacerPago} onAbrir={abrirObligacion}/>)}
             {sinFecha.length > 0 && (
               <div className="px-4 py-2 text-[11px] text-accent-strong bg-[#FFFBF5] border-t border-border-soft">⚠️ Sin fecha de vencimiento: {sinFecha.map(k => etiquetas[k] || k).join(', ')}. Cargá el 📅 para que aparezcan como obligaciones.</div>
             )}
-            {ob.pagadas.length > 0 && (
-              <div className="border-t border-border-soft">
-                <button onClick={() => setVerPagadas(v => !v)} className="w-full px-4 py-2 border-none bg-white text-[11px] font-bold text-muted text-left cursor-pointer touch-manipulation">✓ Pagadas ({ob.pagadas.length}) {verPagadas ? '▲' : '▼'}</button>
-                {verPagadas && ob.pagadas.slice(0, 15).map(o => <ObligacionRow key={o.id} o={o} etiquetas={etiquetas} onPagar={marcarPago} onDeshacer={deshacerPago} onAbrir={abrirObligacion}/>)}
-              </div>
-            )}
           </div>
-
-          {/* D. Resultado mensual: económico, distinto de la disponibilidad */}
-          <div className={`rounded-2xl px-4 py-3 mb-3.5 border-2 ${res.saldo>=0?'bg-positive-soft border-[#68D391]':'bg-negative-soft border-[#FC8181]'}`}>
-            <div className="flex justify-between items-center">
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wide text-muted">{res.saldo>=0?'Resultado mensual · a favor':'Resultado mensual · déficit'}</div>
-                <div className="text-[11px] text-muted mt-0.5">Ingresos {$$(res.ingresos.total)} − gastos {$$(res.gastos.total)}{meta>0 ? ` · meta ${$$(meta)}` : ''}</div>
-              </div>
-              <div className={`text-[26px] font-extrabold tracking-tight tabular-nums ${res.saldo>=0?'text-positive':'text-negative'}`}>{res.ingresos.total===0&&res.gastos.total===0 ? '—' : neg(res.saldo)}</div>
-            </div>
-            <div className="text-[10px] text-muted-light mt-1.5 leading-relaxed">Sueldo + bruto Uber/DiDi − gastos de Zapia − tarjetas del mes − fijos. No es la disponibilidad ni cuenta transferencias, saldos ni lo estimado.</div>
-          </div>
-
-          {/* E. Ahorros (cargados a mano) */}
-          <button onClick={() => setTab('ahorros')} className="w-full rounded-lg px-4 py-2.5 mb-3.5 bg-gradient-to-r from-positive-soft to-[#B2F5EA] border-[1.5px] border-[#81E6D9] flex justify-between items-center cursor-pointer touch-manipulation text-left">
-            <span className="text-[13px] font-semibold text-[#234E52]">💰 Ahorro (cargado a mano) ›</span>
-            <span className="text-lg font-extrabold text-[#2B7A78] tabular-nums">{$$(calcularAhorroManual(ahorroMovimientos))}</span>
-          </button>
 
           {/* Importes del mes (edición): se guarda con el botón */}
           <button onClick={() => setEditarImportes(v => !v)} className="w-full py-2.5 mb-3.5 border-[1.5px] border-border rounded-xl bg-white text-[13px] font-bold text-muted cursor-pointer touch-manipulation">
@@ -650,6 +555,21 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
             </>
           )}
 
+          {/* Déficit o superávit hasta el último vencimiento del ciclo: sueldo restante + Ualá + efectivo − fijos impagos */}
+          {esMesActual && (
+            <div className={`rounded-2xl px-5 py-4 mb-3.5 border-2 ${cic.superavit ? 'bg-positive-soft border-[#68D391]' : 'bg-negative-soft border-[#FC8181]'}`}>
+              <div className="flex justify-between items-center gap-3">
+                <div>
+                  <div className={`text-[11px] font-bold uppercase tracking-wide ${cic.superavit ? 'text-positive' : 'text-negative'}`}>{cic.superavit ? 'Superávit' : 'Déficit'} · hasta el último vencimiento de {mn(cic.mes)}</div>
+                  <div className="text-[11px] text-muted mt-0.5">Hay {$$(cic.hay)} · falta pagar {$$(cic.pendientes)}</div>
+                </div>
+                <div className={`text-[28px] font-extrabold tracking-tight tabular-nums ${cic.superavit ? 'text-positive' : 'text-negative'}`}>{$$(Math.abs(cic.balance))}</div>
+              </div>
+            </div>
+          )}
+
+          {botonesFinales}
+
           {detalleFijo && (
             <DetalleFijoModal titulo={etiquetas[detalleFijo] || detalleFijo} mesLabel={fmtKey(selKey)}
               items={itemsDetalle(detalleFijo)} montoFijo={n(mesEdit.gastos[detalleFijo])} categorias={appData.categories || {}}
@@ -744,7 +664,10 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
       )}
 
       {tab==='control' && (
-        <Control embebido appData={appData} saveData={saveData} zapiaData={zapiaData} tarjetasData={tarjetasData} tarjetasProv={tarjetasProv} onRefresh={onRefresh} mesKey={selKey}/>
+        <>
+          <Control embebido appData={appData} saveData={saveData} zapiaData={zapiaData} tarjetasData={tarjetasData} tarjetasProv={tarjetasProv} onRefresh={onRefresh} mesKey={selKey}/>
+          <div className="mt-3.5">{botonesFinales}</div>
+        </>
       )}
 
       {tab==='cierre' && (

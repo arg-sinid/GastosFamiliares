@@ -17,7 +17,7 @@
 //   · Obligaciones: período + vencimiento + estado + pago. Lo vencido impago no desaparece
 //     al empezar un período nuevo; lo estimado se reemplaza por el definitivo y nunca se suma.
 // ═══════════════════════════════════════════════════════════════════════════
-import { n, monthOf, mesDesplazado, ultimoDiaHabil, montoEnPesos } from './utils.js';
+import { n, monthOf, mesDesplazado, montoEnPesos } from './utils.js';
 
 // ── Constantes ───────────────────────────────────────────────────────────
 export const GASTOS_FIJOS_KEYS = ['icbc','bna','prestamos','nicolas','segundo','alquiler'];
@@ -232,7 +232,7 @@ export const calcularTotalesTarjetas = (movimientos, dolarTarjetaMap) => {
 };
 
 export const estadoSueldo = ({ monto, mesKey, hoyStr }) => {
-  const fechaCobro = ultimoDiaHabil(mesKey);          // último día hábil (lunes a viernes; no considera feriados)
+  const fechaCobro = `${mesKey}-01`;                  // Julieta cobra siempre el día 1 de cada mes
   return { monto, fechaCobro, estado: hoyStr >= fechaCobro ? 'cobrado' : 'pendiente' };
 };
 
@@ -358,6 +358,59 @@ export const calcularCoberturaMesSiguiente = ({ appData, obligaciones, disponibi
            balance, falta: Math.max(0, -balance), alcanza: balance >= 0 };
 };
 
+// ── Ciclo de sueldo ──────────────────────────────────────────────────────
+// El sueldo de Julieta (cobra el día 1, siempre igual) es una BOLSA que paga los fijos que vencen en ese mes (las
+// tarjetas cuentan en el mes en que vencen). El ciclo es el del primer mes que todavía tiene algún fijo impago: el
+// sueldo del mes siguiente recién entra cuando se paga el último fijo del ciclo (no cuando cambia el calendario).
+//   · Cada fijo pagado resta de la bolsa; cuando la bolsa llega a 0, lo que falta baja la Ualá.
+//   · Solo bajan la Ualá los pagos posteriores a la última declaración de Julieta (lo anterior ya está en su saldo).
+//   · Ualá = último saldo declarado (cualquier fecha) − gastos de Julieta por transferencia posteriores − lo que los fijos
+//     sacaron de la Ualá (+ depósito de efectivo). Puede quedar negativa: es el faltante real. No suma las transferencias
+//     de Germán; lo que cambie se reconoce al declarar y esa diferencia es el gasto hormiga.
+//   · Efectivo = último declarado − gastos en efectivo posteriores (pozo común).
+//   · Déficit/superávit = sueldo restante + Ualá + efectivo − todos los fijos impagos del ciclo.
+export const calcularCiclo = ({ appData, zapiaData, obligaciones, hoyStr }) => {
+  const aj = appData.ajustes || {}, mesHoy = hoyStr.slice(0, 7);
+  const todas = obligaciones.todas, mesDe = o => o.fecha.slice(0, 7);
+  const impagas = todas.filter(o => !o.pagado);
+  let mes;
+  if (impagas.length) mes = impagas.map(mesDe).sort()[0];
+  else {
+    const ult = todas.map(mesDe).sort().pop();
+    mes = ult && ult >= mesHoy ? mesDesplazado(ult, 1) : mesHoy;
+  }
+  const items = todas.filter(o => mesDe(o) === mes).sort((a, b) => a.fecha.localeCompare(b.fecha) || a.key.localeCompare(b.key));
+  const m = resolverMes(appData.monthly, appData.gastosRecurrentes, {}, mes, aj);
+  const sueldo = estadoSueldo({ monto: n(m.ingresos.julieta), mesKey: mes, hoyStr });
+  const decl = ultimoSaldoHasta(appData.saldoJulieta, hoyStr);
+
+  // La bolsa se consume en el orden en que se fueron pagando los fijos.
+  const pagos = items.filter(o => o.pagado).sort((a, b) => String(a.fechaPago || a.fecha).localeCompare(String(b.fechaPago || b.fecha)) || a.fecha.localeCompare(b.fecha));
+  let bolsa = sueldo.monto, aUala = 0;
+  pagos.forEach(o => {
+    const toma = Math.min(bolsa, o.monto); bolsa -= toma;
+    const resto = o.monto - toma;
+    if (resto > 0 && decl && String(o.fechaPago || o.fecha) > decl.fecha) aUala += resto;
+  });
+  const sueldoRestante = bolsa;
+
+  let uala = null;
+  if (decl) {
+    const gastosJulieta = gastosZapiaDe(zapiaData, 'Julieta', decl.fecha, hoyStr, 'transferencia');
+    const deposito = aportesAUala(appData.uberDiDi, decl.fecha, hoyStr).deposito;
+    uala = { fecha: decl.fecha, declarado: decl.valor, gastosJulieta, deposito, fijos: aUala, valor: decl.valor + deposito - gastosJulieta - aUala };
+  }
+  const ef = calcularPeriodoAbiertoEfectivo(appData.uberDiDi, zapiaData, hoyStr);
+  const efectivo = ef ? { fecha: ef.fechaInicio, declarado: ef.saldoIni, gastos: ef.gastosEfectivo, valor: ef.esperado } : null;
+
+  const disponibilidad = (uala ? uala.valor : 0) + (efectivo ? efectivo.valor : 0);
+  const pendientes = items.filter(o => !o.pagado).reduce((s, o) => s + o.monto, 0);
+  const hay = sueldoRestante + disponibilidad;
+  const balance = hay - pendientes;
+  return { mes, items, sueldo: { ...sueldo, restante: sueldoRestante, consumido: sueldo.monto - sueldoRestante }, uala, efectivo,
+           disponibilidad, hayDeclaracion: !!(uala || efectivo), pendientes, hay, balance, superavit: balance >= 0, cerrado: impagas.length === 0 };
+};
+
 // ── Situación completa (lo único que consumen las pantallas) ────────────
 export const construirSituacion = ({ appData, zapiaData, tarjetasData, tarjetasProvisorias = [], mesKey, hoyStr }) => {
   const ajustes = appData.ajustes || {};
@@ -375,6 +428,7 @@ export const construirSituacion = ({ appData, zapiaData, tarjetasData, tarjetasP
     conciliacionUala: { periodos: calcularConciliaciones(appData.saldoJulieta, appData.uberDiDi, zapiaData), abierto: calcularPeriodoAbierto(appData.saldoJulieta, appData.uberDiDi, zapiaData, hoyStr) },
     conciliacionEfectivo: { periodos: calcularConciliacionesEfectivo(appData.uberDiDi, zapiaData), abierto: calcularPeriodoAbiertoEfectivo(appData.uberDiDi, zapiaData, hoyStr) },
     obligaciones, cobertura: calcularCoberturaMesSiguiente({ appData, obligaciones, disponibilidad, hoyStr }),
+    ciclo: calcularCiclo({ appData, zapiaData, obligaciones, hoyStr }),
     resultado: calcularResultadoMensual({ appData, zapiaData, tarjetasData, mesKey }),
     ahorro: calcularAhorroManual(appData.ahorroMovimientos),
   };
