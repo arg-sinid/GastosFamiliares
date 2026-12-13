@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, CartesianGrid, LineChart, Line } from 'recharts';
-import { n, $$, fmtK, getKey, fmtKey, monthOpts, hoy, uid, fmtDate, mesDesplazado } from '../utils.js';
+import { n, $$, fmtK, getKey, fmtKey, monthOpts, hoy, uid, fmtDate, claveDetalle, itemsFijoDetalle, totalDetalle } from '../utils.js';
 import {
   VENCIMIENTO_MES_SIGUIENTE_DEFECTO, fechaVencimiento, clavesFijos, esTarjetaClave, totalFijos,
   construirSituacion, calcularResultadoMensual, calcularAhorroManual,
@@ -111,6 +111,7 @@ function ObligacionRow({ o, etiquetas, onPagar, onDeshacer, onAbrir }) {
   const mn = k => fmtKey(k).split(' ')[0].toLowerCase();
   const insignia = o.fuente === 'movimientos' ? `Temporal de ${mn(o.mesResumen)}`
     : o.fuente === 'recurrente' ? 'Estimado · importe recurrente'
+    : o.fuente === 'detalle' ? 'Estimado · detalle del mes anterior'
     : `Estimado${o.basadoEn ? ` · basado en el resumen de ${mn(o.basadoEn)}` : ''}`;
   const puedePagar = !o.pagado && (!provisorio || o.estado === 'vencido');
   return (
@@ -135,61 +136,76 @@ function ObligacionRow({ o, etiquetas, onPagar, onDeshacer, onAbrir }) {
   );
 }
 
-// Detalle de un gasto fijo (Nicolás, Segundo, Préstamos, Alquiler…): en qué se compone y a qué categoría va cada parte.
-function DetalleFijoModal({ titulo, mesLabel, items, montoFijo, categorias, hayAnterior, onSave, onUsarSuma, onCopiarAnterior, onClose }) {
+// Detalle de un gasto fijo (Segundo, Nicolás…): los items que componen el importe. La SUMA de los items es el importe del fijo,
+// impacta en el total de gastos y cada item se ve en Gastos con su categoría. Se trae el del mes anterior para editarlo.
+function DetalleFijoModal({ titulo, mesLabel, items, heredadoDe, montoFijo, categorias, onSave, onClose }) {
+  const [lista, setLista] = useState(() => items.map(i => ({ ...i, id: heredadoDe ? uid() : i.id, monto: String(Math.round(n(i.monto)) || '') })));
+  const [catDe, setCatDe] = useState(null);                   // id del item al que se le cambia la categoría; 'nuevo' = el formulario de alta
   const [concepto, setConcepto] = useState('');
   const [monto, setMonto] = useState('');
   const [cat, setCat] = useState({ categoria:'Otros', emoji:'📦' });
-  const [showCat, setShowCat] = useState(false);
-  const total = items.reduce((s,i) => s + n(i.monto), 0);
+  const total = lista.reduce((s, i) => s + n(i.monto), 0);
+  const cambiar = (id, campos) => setLista(l => l.map(i => i.id === id ? { ...i, ...campos } : i));
+  const nuevoItem = () => ({ id: uid(), concepto: concepto.trim(), monto: String(n(monto)), categoria: cat.categoria, emoji: cat.emoji });
   const agregar = () => {
     if (!concepto.trim() || !(n(monto) > 0)) return;
-    onSave([...items, { id: uid(), concepto: concepto.trim(), monto: n(monto), categoria: cat.categoria, emoji: cat.emoji }]);
-    setConcepto(''); setMonto('');
+    setLista(l => [...l, nuevoItem()]); setConcepto(''); setMonto('');
   };
+  const guardar = () => {
+    const todos = concepto.trim() && n(monto) > 0 ? [...lista, nuevoItem()] : lista;      // lo que quedó escrito en el alta también se guarda
+    onSave(todos.filter(i => String(i.concepto || '').trim() && n(i.monto) > 0).map(i => ({ id: i.id, concepto: String(i.concepto).trim(), monto: n(i.monto), categoria: i.categoria || 'Otros', emoji: i.emoji || '📦' })));
+  };
+  const mn = k => fmtKey(k).split(' ')[0].toLowerCase();
   return (
     <div className="fixed inset-0 bg-black/60 z-[250] flex items-end justify-center">
-      <div className="bg-white rounded-t-[20px] px-4 pt-5 pb-8 w-full max-w-[500px] max-h-[85vh] overflow-y-auto">
+      <div className="bg-white rounded-t-[20px] px-4 pt-5 pb-8 w-full max-w-[500px] max-h-[88vh] overflow-y-auto">
         <div className="font-extrabold text-base text-ink">{titulo}</div>
-        <div className="text-[12px] text-muted mb-3">Detalle de {mesLabel} · en qué se gasta y a qué categoría corresponde</div>
-        {items.length === 0 && <div className="text-[12px] text-muted-light mb-3">Todavía no cargaste detalle.</div>}
-        {items.map(it => (
-          <div key={it.id} className="flex items-center gap-2 py-2 border-b border-border-soft">
-            <span className="text-lg">{it.emoji}</span>
-            <div className="flex-1">
-              <div className="text-[13px] text-ink font-medium">{it.concepto}</div>
-              <div className="text-[11px] text-muted-light">{it.categoria}</div>
+        <div className="text-[12px] text-muted mb-3">{mesLabel} · la suma de los items es el importe</div>
+        {heredadoDe && <div className="text-[11px] text-accent-strong bg-accent-soft rounded-lg px-3 py-2 mb-3">📅 Traído de {mn(heredadoDe)}. Cambialo si este mes es distinto y tocá Guardar.</div>}
+        {lista.length === 0 && n(montoFijo) > 0 && (
+          <div className="bg-[#FFFBF5] border border-[#E9BE8F] rounded-lg px-3 py-2.5 mb-3">
+            <div className="text-[12px] text-accent-strong mb-2">Hay un importe cargado ({$$(n(montoFijo))}) sin detalle. Al agregar items, la suma lo reemplaza.</div>
+            <button onClick={() => setLista([{ id: uid(), concepto: titulo, monto: String(Math.round(n(montoFijo))), categoria: 'Otros', emoji: '📦' }])}
+              className="w-full py-1.5 border-[1.5px] border-accent rounded-lg bg-white text-accent-strong font-bold text-xs touch-manipulation">Pasarlo a un item</button>
+          </div>
+        )}
+        {lista.length === 0 && !(n(montoFijo) > 0) && <div className="text-[12px] text-muted-light mb-3">Todavía no cargaste items.</div>}
+        {lista.map(it => (
+          <div key={it.id} className="bg-[#FAFAFA] border border-border rounded-xl p-2.5 mb-2">
+            <div className="flex gap-2 mb-2">
+              <input value={it.concepto} onChange={e => cambiar(it.id, { concepto: e.target.value })} placeholder="Concepto"
+                className="flex-1 min-w-0 px-3 py-2 rounded-lg border-[1.5px] border-border text-sm outline-none bg-white"/>
+              <button onClick={() => setLista(l => l.filter(x => x.id !== it.id))} className="border-none bg-border-soft rounded-lg cursor-pointer text-[14px] px-2.5 touch-manipulation">🗑️</button>
             </div>
-            <span className="text-[13px] font-bold text-ink tabular-nums">{$$(it.monto)}</span>
-            <button onClick={()=>onSave(items.filter(x => x.id !== it.id))} className="border-none bg-border-soft rounded-md cursor-pointer text-[12px] px-2 py-1 touch-manipulation">🗑️</button>
+            <div className="flex gap-2 items-center">
+              <span className="text-muted-light text-[13px]">$</span>
+              <MoneyInput width={110} value={it.monto} onChange={v => cambiar(it.id, { monto: v })}/>
+              <button onClick={() => setCatDe(it.id)} className="flex-1 min-w-0 px-2 py-2 rounded-lg border-[1.5px] border-border bg-white text-[13px] font-semibold text-ink truncate touch-manipulation">{it.emoji} {it.categoria}</button>
+            </div>
           </div>
         ))}
-        <div className="flex justify-between py-2 text-[12px]">
-          <span className="text-muted">Suma del detalle</span><span className="font-extrabold text-ink tabular-nums">{$$(total)}</span>
+        <div className="flex justify-between items-center py-2.5 border-t-2 border-border-soft mb-3">
+          <span className="text-[13px] font-bold text-ink">Importe de {titulo}</span>
+          <span className="text-lg font-extrabold text-ink tabular-nums">{$$(total)}</span>
         </div>
-        <div className="flex justify-between pb-2 text-[12px]">
-          <span className="text-muted">Importe del gasto fijo</span><span className="font-bold text-ink tabular-nums">{$$(montoFijo)}</span>
-        </div>
-        {items.length > 0 && Math.round(total) !== Math.round(montoFijo) && (
-          <button onClick={()=>onUsarSuma(total)} className="w-full mb-3 py-2 border-[1.5px] border-accent rounded-lg bg-accent-soft text-accent-strong font-bold text-xs touch-manipulation">Usar la suma ({$$(total)}) como importe del fijo</button>
-        )}
-        <div className="bg-[#FAFAFA] rounded-xl p-3 mb-3 border border-border">
-          <div className="text-[11px] font-bold text-muted uppercase mb-2">Agregar al detalle</div>
-          <input value={concepto} onChange={e=>setConcepto(e.target.value)} placeholder="Concepto (ej: cuota del auto)"
+        <div className="bg-[#F7FAFC] rounded-xl p-3 mb-3 border border-border">
+          <div className="text-[11px] font-bold text-muted uppercase mb-2">➕ Agregar item</div>
+          <input value={concepto} onChange={e => setConcepto(e.target.value)} placeholder="Concepto (ej: seguro del auto)"
             className="w-full px-3 py-2 rounded-lg border-[1.5px] border-border text-sm outline-none mb-2 bg-white"/>
           <div className="flex gap-2 mb-2">
-            <input type="number" inputMode="numeric" value={monto} onChange={e=>setMonto(e.target.value)} placeholder="Monto"
-              className="flex-1 px-3 py-2 rounded-lg border-[1.5px] border-border text-sm outline-none bg-white tabular-nums"/>
-            <button onClick={()=>setShowCat(true)} className="flex-1 px-2 py-2 rounded-lg border-[1.5px] border-border bg-white text-sm font-semibold text-ink touch-manipulation">{cat.emoji} {cat.categoria}</button>
+            <input type="number" inputMode="numeric" value={monto} onChange={e => setMonto(e.target.value)} placeholder="Monto"
+              className="flex-1 min-w-0 px-3 py-2 rounded-lg border-[1.5px] border-border text-sm outline-none bg-white tabular-nums"/>
+            <button onClick={() => setCatDe('nuevo')} className="flex-1 min-w-0 px-2 py-2 rounded-lg border-[1.5px] border-border bg-white text-sm font-semibold text-ink truncate touch-manipulation">{cat.emoji} {cat.categoria}</button>
           </div>
           <button onClick={agregar} className="w-full py-2 border-none rounded-lg bg-tab-principal text-white font-bold text-xs touch-manipulation">+ Agregar</button>
         </div>
-        {hayAnterior && items.length === 0 && (
-          <button onClick={onCopiarAnterior} className="w-full mb-3 py-2 border-[1.5px] border-border rounded-lg bg-white text-muted font-semibold text-xs touch-manipulation">Copiar el detalle del mes anterior</button>
-        )}
-        <button onClick={onClose} className="w-full p-3 border-[1.5px] border-border rounded-lg bg-white cursor-pointer font-semibold text-muted text-sm touch-manipulation">Cerrar</button>
+        <div className="flex gap-2">
+          <button onClick={onClose} className="flex-1 p-3 border-[1.5px] border-border rounded-lg bg-white cursor-pointer font-semibold text-muted text-sm touch-manipulation">Cancelar</button>
+          <button onClick={guardar} className="flex-[2] p-3 border-none rounded-lg bg-positive cursor-pointer font-bold text-white text-sm touch-manipulation">💾 Guardar</button>
+        </div>
       </div>
-      {showCat && <CategoriaModal subtitulo={concepto || titulo} categorias={categorias} onSelect={c=>{ setCat(c); setShowCat(false); }} onClose={()=>setShowCat(false)}/>}
+      {catDe && <CategoriaModal subtitulo={catDe === 'nuevo' ? (concepto || titulo) : (lista.find(i => i.id === catDe)?.concepto || titulo)} categorias={categorias}
+        onSelect={c => { if (catDe === 'nuevo') setCat(c); else cambiar(catDe, { categoria: c.categoria, emoji: c.emoji }); setCatDe(null); }} onClose={() => setCatDe(null)}/>}
     </div>
   );
 }
@@ -210,6 +226,7 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
   const [nuevoFijo, setNuevoFijo] = useState(null);
   const [verUala, setVerUala] = useState(false);
   const [editarImportes, setEditarImportes] = useState(false);
+  const [editSueldo, setEditSueldo] = useState(null);          // { valor, rec } mientras se edita el sueldo de Julieta en Ingresos familiares
 
   const allData = appData.monthly || {};
   const recurrentes = appData.gastosRecurrentes || {};
@@ -280,13 +297,9 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
     if (!f || !window.confirm(`¿Quitar el gasto fijo "${f.label}"? Deja de sumar en todos los meses (los importes cargados quedan guardados).`)) return;
     await saveData({ ...appData, ajustes: { ...ajustes, fijosExtra: extras.filter(x => x.id !== f.id) } });
   };
-  const claveDetalle = (k, key) => `${k}|${key}`;
-  const mesRel = d => mesDesplazado(selKey, d);
-  const itemsDetalle = (key) => detalleFijos[claveDetalle(selKey, key)] || [];
-  const guardarDetalle = (key, items) => {
-    const nx = { ...detalleFijos }; if (items.length) nx[claveDetalle(selKey, key)] = items; else delete nx[claveDetalle(selKey, key)];
-    return saveData({ ...appData, detalleFijos: nx });
-  };
+  const detInfo = (key) => itemsFijoDetalle(detalleFijos, selKey, key);
+  // Un detalle vacío se guarda como [] (sin detalle en este mes): así no vuelve a traer el del mes anterior.
+  const guardarDetalle = (key, items) => saveData({ ...appData, detalleFijos: { ...detalleFijos, [claveDetalle(selKey, key)]: items } });
 
   const save = async () => {
     setSaving(true);
@@ -305,13 +318,14 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
     const r = calcularResultadoMensual({ appData, zapiaData, tarjetasData, mesKey: k });
     return { ing: r.ingresos.total, gas: r.gastos.total, egresos: r.gastos.total, saldo: r.saldo };
   };
-  const chartData = savedKeys.slice(-6).map(k => { const t = filaHist(k); return { mes: fmtKey(k).split(' ')[0].substring(0,3), Ingresos: t.ing, Gastos: t.gas, Saldo: Math.max(0, t.saldo) }; });
+  const histKeys = savedKeys.filter(k => k <= currentKey);       // los meses futuros con importes adelantados no son historia
+  const chartData = histKeys.slice(-6).map(k => { const t = filaHist(k); return { mes: fmtKey(k).split(' ')[0].substring(0,3), Ingresos: t.ing, Gastos: t.gas, Saldo: Math.max(0, t.saldo) }; });
   let rAcum = 0;
   const ahorroChart = [...ahorroMovimientos].sort((a,b) => String(a.fecha).localeCompare(String(b.fecha))).map(m => {
     rAcum += m.tipo === 'retiro' ? -n(m.monto) : n(m.monto);
     return { mes: m.fecha.split('-').reverse().slice(0,2).join('/'), 'Ahorro': rAcum };
   });
-  const histRows = savedKeys.map(k => ({ k, ...filaHist(k) })).reverse();
+  const histRows = histKeys.map(k => ({ k, ...filaHist(k) })).reverse();
 
   const btnBg = savedOk ? 'bg-positive' : syncStatus==='error' ? 'bg-negative' : saving||syncing ? 'bg-muted-light' : 'bg-tab-tarjetas';
   const btnTx = savedOk ? '✓  Guardado y sincronizado' : syncStatus==='error' ? '✗  No se pudo sincronizar — reintentá' : saving||syncing ? '☁️  Guardando...' : '💾  Guardar importes y sincronizar';
@@ -330,6 +344,13 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
   const itemsLista = esMesActual ? cic.items : obligacionesMes;
   const faltaPagar = esMesActual ? cic.pendientes : obligacionesMes.filter(o => !o.pagado).reduce((t, o) => t + o.monto, 0);
   const rojo = v => v !== null && v < 0 ? 'text-[#FEB2B2]' : '';
+  // Sueldo de Julieta del mes que paga el ciclo (o del mes elegido): se edita acá mismo y puede quedar como importe recurrente.
+  const guardarSueldo = async () => {
+    const v = Math.round(n(editSueldo.valor)), base = allData[mesLista] || {};
+    const monthly = { ...allData, [mesLista]: { ...base, ingresos: { ...(base.ingresos || {}), julieta: String(v) }, gastos: base.gastos || {} } };
+    await saveData({ ...appData, monthly, ajustes: { ...ajustes, sueldoJulieta: editSueldo.rec ? v : 0 } });
+    setEditSueldo(null);
+  };
   const botonesFinales = (
     <div className="grid grid-cols-3 gap-2.5 mt-1 mb-2">
       {[['historial','📊','Historial'],['ahorros','💰','Ahorros'],['cierre','🧮','Cierre']].map(([k, e, l]) => (
@@ -417,12 +438,29 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
                 <div className="text-[13px] text-ink font-medium">Sueldo de Julieta{esMesActual ? ` · ${mn(cic.mes)}` : ''}</div>
                 <div className="text-[11px] text-muted-light">
                   {sueldoInfo.estado === 'cobrado' ? `Cobrado el ${fmtDate(new Date(sueldoInfo.fechaCobro+'T12:00:00'))}` : `Pendiente de cobro · se cobra el ${fmtDate(new Date(sueldoInfo.fechaCobro+'T12:00:00'))}`}
-                  {esMesActual && cic.sueldo.consumido > 0 ? ` · quedan ${$$(cic.sueldo.restante)}` : ''}
+                  {esMesActual && sueldoInfo.monto > 0 ? ` · quedan ${$$(cic.sueldo.restante)}` : ''}
+                  {sueldoInfo.monto === 0 ? ' · tocá ✏️ para cargarlo' : ''}
                   {sueldoRecurrente ? ' · 🔁 recurrente' : ''}
                 </div>
               </div>
               <span className={`text-base font-extrabold tabular-nums ${sueldoInfo.estado==='cobrado'?'text-positive':'text-muted'}`}>{sueldoInfo.monto > 0 ? $$(sueldoInfo.monto) : '—'}</span>
+              <button onClick={() => setEditSueldo(editSueldo ? null : { valor: String(sueldoInfo.monto || ''), rec: sueldoRecurrente })} className="ml-2 border-none bg-border-soft rounded-md cursor-pointer text-[12px] px-2 py-1 touch-manipulation">✏️</button>
             </div>
+            {editSueldo && (
+              <div className="px-4 py-3 bg-[#F0FFF4] border-b border-border-soft">
+                <div className="text-[11px] text-muted mb-2">Sueldo de {fmtKey(mesLista)}</div>
+                <div className="flex items-center gap-2 mb-2">
+                  <span className="text-muted-light text-[13px]">$</span>
+                  <MoneyInput width={130} value={editSueldo.valor} onChange={v => setEditSueldo({ ...editSueldo, valor: v })}/>
+                  <button onClick={() => setEditSueldo({ ...editSueldo, rec: !editSueldo.rec })} title="Cobra siempre lo mismo"
+                    className={`border-none rounded-md cursor-pointer text-[12px] font-bold px-2 py-1.5 touch-manipulation ${editSueldo.rec ? 'bg-accent-soft text-accent-strong' : 'bg-border-soft text-muted-light'}`}>🔁 siempre igual</button>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={() => setEditSueldo(null)} className="flex-1 py-2 border-[1.5px] border-border rounded-lg bg-white text-muted font-semibold text-xs touch-manipulation">Cancelar</button>
+                  <button onClick={guardarSueldo} className="flex-[2] py-2 border-none rounded-lg bg-positive text-white font-bold text-xs touch-manipulation">Guardar sueldo</button>
+                </div>
+              </div>
+            )}
             <button onClick={() => setVerUala(v => !v)} className="w-full flex justify-between items-center px-4 py-3 bg-positive-soft border-none cursor-pointer text-left touch-manipulation">
               <div className="pr-2">
                 <div className="text-[13px] text-positive font-semibold">👨 Germán · saldo de Ualá {verUala ? '▲' : '▼'}</div>
@@ -470,7 +508,7 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
               </div>
           <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
             <div className="bg-negative text-white px-4 py-2.5 font-bold text-[13px] flex justify-between">
-              <span>📤 Gastos fijos</span><span className="text-[11px] opacity-80 font-normal">tocá uno para ver su detalle</span>
+              <span>📤 Gastos fijos</span><span className="text-[11px] opacity-80 font-normal">tocá uno para editar sus items</span>
             </div>
             <div className="px-4 py-2 bg-[#EBF8FF] border-b border-[#BEE3F8] text-[11px] text-tab-tarjetas">
               💳 Las tarjetas de {fmtKey(selKey)} son los gastos de ese mes: se pagan el mes siguiente.
@@ -480,7 +518,7 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
               const esTarjeta = g.key === 'icbc' || g.key === 'bna';
               const fromCard = esTarjeta && (totalesTarjetas[selKey]?.[g.key] !== undefined);
               const v = vencimientos[g.key];
-              const nDetalle = itemsDetalle(g.key).length;
+              const det = detInfo(g.key), nDetalle = det.items.length, conDetalle = !esTarjeta && totalDetalle(det.items) > 0;
               const abrir = () => esTarjeta ? onIrATarjeta?.(g.key.toUpperCase(), mesResumen) : setDetalleFijo(g.key);
               return (
                 <div key={g.key}>
@@ -493,8 +531,8 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
                       <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
                         {fromCard && <span className="text-[10px] bg-[#BEE3F8] text-tab-tarjetas rounded px-1.5 py-0.5 font-bold">💳 resumen de {fmtKey(mesResumen).split(' ')[0]}</span>}
                         {esTarjeta && !fromCard && <span className="text-[10px] bg-border-soft text-muted rounded px-1.5 py-0.5 font-bold">sin resumen de {fmtKey(mesResumen).split(' ')[0]}</span>}
-                        {!esTarjeta && isRec && <span className="text-[10px] bg-accent-soft text-accent-strong rounded px-1.5 py-0.5 font-bold">🔁 fijo</span>}
-                        {nDetalle > 0 && <span className="text-[10px] bg-border-soft text-muted rounded px-1.5 py-0.5 font-bold">📝 {nDetalle}</span>}
+                        {!esTarjeta && !conDetalle && isRec && <span className="text-[10px] bg-accent-soft text-accent-strong rounded px-1.5 py-0.5 font-bold">🔁 fijo</span>}
+                        {nDetalle > 0 && <span className="text-[10px] bg-border-soft text-muted rounded px-1.5 py-0.5 font-bold">📝 {nDetalle} item{nDetalle>1?'s':''}{det.heredado ? ' · del mes anterior' : ''}</span>}
                         {g.hint && !fromCard && !isRec && <span className="text-[10px] text-muted-light">{g.hint}</span>}
                       </div>
                     </div>
@@ -502,7 +540,7 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
                       className={`border-none rounded-md cursor-pointer text-[11px] font-bold px-1.5 py-1 mr-1 touch-manipulation ${v?'bg-ink text-white':'bg-border-soft text-muted-light'}`}>
                       {v ? `📅 ${v.dia}${v.mesSiguiente?'↗':''}` : '📅'}
                     </button>
-                    {!fromCard && (
+                    {!fromCard && !conDetalle && (
                       <button onClick={() => toggleRecurrente(g.key)} title={isRec?'Quitar recurrente':'Marcar como recurrente'}
                         className={`border-none rounded-md cursor-pointer text-[13px] px-1.5 py-1 mr-1 touch-manipulation ${isRec?'bg-accent-soft text-accent-strong':'bg-border-soft text-muted-light'}`}>🔁</button>
                     )}
@@ -512,6 +550,10 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
                         <div className="w-[100px] px-2 py-1.5 rounded-lg text-sm text-right border-[1.5px] border-[#90CDF4] bg-[#EBF8FF] text-tab-tarjetas font-bold tabular-nums">
                           {ocultar ? '••••' : new Intl.NumberFormat('es-AR').format(n(mesEdit.gastos[g.key]))}
                         </div>
+                      ) : conDetalle ? (
+                        <button onClick={abrir} className="w-[100px] px-2 py-1.5 rounded-lg text-sm text-right border-[1.5px] border-[#C6B8E8] bg-[#F5F0FF] text-[#553C9A] font-bold tabular-nums cursor-pointer touch-manipulation">
+                          {ocultar ? '••••' : new Intl.NumberFormat('es-AR').format(n(mesEdit.gastos[g.key]))}
+                        </button>
                       ) : (
                         <MoneyInput width={100} value={mesEdit.gastos[g.key]}
                           border={`1.5px solid ${isRec?'#E9BE8F':'#E2DDD3'}`}
@@ -570,15 +612,15 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
 
           {botonesFinales}
 
-          {detalleFijo && (
-            <DetalleFijoModal titulo={etiquetas[detalleFijo] || detalleFijo} mesLabel={fmtKey(selKey)}
-              items={itemsDetalle(detalleFijo)} montoFijo={n(mesEdit.gastos[detalleFijo])} categorias={appData.categories || {}}
-              hayAnterior={(detalleFijos[claveDetalle(mesRel(-1), detalleFijo)] || []).length > 0}
-              onSave={items => guardarDetalle(detalleFijo, items)}
-              onUsarSuma={total => { updateField('gastos', detalleFijo, String(Math.round(total))); if (recurrentes[detalleFijo] !== undefined) updateRecurrente(detalleFijo, String(Math.round(total))); }}
-              onCopiarAnterior={() => guardarDetalle(detalleFijo, (detalleFijos[claveDetalle(mesRel(-1), detalleFijo)] || []).map(i => ({ ...i, id: uid() })))}
-              onClose={() => setDetalleFijo(null)}/>
-          )}
+          {detalleFijo && (() => {
+            const info = detInfo(detalleFijo);
+            return (
+              <DetalleFijoModal key={`${selKey}|${detalleFijo}`} titulo={etiquetas[detalleFijo] || detalleFijo} mesLabel={fmtKey(selKey)}
+                items={info.items} heredadoDe={info.desde} montoFijo={n(mesEdit.gastos[detalleFijo])} categorias={appData.categories || {}}
+                onSave={async items => { await guardarDetalle(detalleFijo, items); setDetalleFijo(null); }}
+                onClose={() => setDetalleFijo(null)}/>
+            );
+          })()}
         </>
       )}
 

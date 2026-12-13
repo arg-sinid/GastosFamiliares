@@ -85,6 +85,35 @@ export const dedupePorId = (movs) => {
 // ── Tarjetas ─────────────────────────────────────────────────────────
 export const montoEnPesos = (m, dolar) => m.moneda === 'USD' ? m.importe * dolar : m.importe;
 
+// ── Detalle de los gastos fijos (Segundo, Nicolás…) ──────────────────
+// detalleFijos["YYYY-MM|clave"] = [{ id, concepto, monto, categoria, emoji }]. La SUMA de los items es el importe del fijo.
+// Si un mes no tiene detalle guardado, trae el del último mes anterior que lo tenga (para editarlo si hace falta).
+// Un detalle guardado vacío ([]) significa "sin detalle en este mes": no hereda y se usa el importe cargado a mano.
+export const claveDetalle = (mesKey, key) => `${mesKey}|${key}`;
+export const totalDetalle = (items) => (items||[]).reduce((s, i) => s + n(i.monto), 0);
+export const itemsFijoDetalle = (detalleFijos, mesKey, key) => {
+  const d = detalleFijos || {};
+  const propio = d[claveDetalle(mesKey, key)];
+  if (Array.isArray(propio)) return { items: propio, heredado: false, guardado: true, desde: null };
+  for (let i = 1; i <= 12; i++) {
+    const m = mesDesplazado(mesKey, -i), prev = d[claveDetalle(m, key)];
+    if (Array.isArray(prev)) return prev.length ? { items: prev, heredado: true, guardado: false, desde: m } : { items: [], heredado: false, guardado: false, desde: null };
+  }
+  return { items: [], heredado: false, guardado: false, desde: null };
+};
+// Los items del detalle como gastos del mes (para Gastos y Auto). claves: gastos fijos SIN tarjetas; etiquetas: clave → nombre.
+export const itemsDeFijos = (detalleFijos, mesKey, claves, etiquetas = {}) => {
+  const out = [];
+  (claves || []).forEach(k => {
+    itemsFijoDetalle(detalleFijos, mesKey, k).items.forEach(it => {
+      if (!(n(it.monto) > 0)) return;
+      out.push({ id: `f|${mesKey}|${k}|${it.id}`, key: it.concepto || etiquetas[k] || k, monto: n(it.monto), fecha: `${mesKey}-01`, mes: mesKey,
+                 fijo: k, fijoLabel: etiquetas[k] || k, categoria: it.categoria || 'Otros', emoji: it.emoji || '📦', origen: 'fijo' });
+    });
+  });
+  return out;
+};
+
 // ── Gastos: ítems unificados (Zapia + tarjetas) ─────────────────────
 // Cada ítem lleva un id estable: el de Zapia lo genera el backend; el de tarjeta
 // es id_unico. Sirve para vincular el detalle de Auto sin duplicar el gasto.
@@ -101,9 +130,11 @@ export const itemsDeTarjetas = (tarjetasData, dolarMap, pred) => (tarjetasData||
              moneda:m.moneda, importe:m.importe, origen:'tarjeta' };
   });
 
-export const itemsDelMes = (zapiaData, tarjetasData, dolarMap, mesKey) => [
+// fijosItems: items del detalle de los gastos fijos (Segundo, Nicolás…) ya armados con itemsDeFijos; suman al mes.
+export const itemsDelMes = (zapiaData, tarjetasData, dolarMap, mesKey, fijosItems = []) => [
   ...itemsDeZapia(zapiaData, f => monthOf(f) === mesKey),
   ...itemsDeTarjetas(tarjetasData, dolarMap, m => m.mes === mesKey),
+  ...fijosItems,
 ];
 // La vista semanal usa la fecha real de la compra. Las compras de tarjeta
 // recientes aparecen recién cuando llega el resumen.
@@ -123,8 +154,8 @@ export const agruparItems = (items, categories) => {
   return grupos;
 };
 
-export const agruparGastosPorCategoria = (zapiaData, tarjetasData, categories, dolarTarjetaMap, mesKey) => {
-  const items = itemsDelMes(zapiaData, tarjetasData, dolarTarjetaMap, mesKey);
+export const agruparGastosPorCategoria = (zapiaData, tarjetasData, categories, dolarTarjetaMap, mesKey, fijosItems = []) => {
+  const items = itemsDelMes(zapiaData, tarjetasData, dolarTarjetaMap, mesKey, fijosItems);
   return { items, grupos: agruparItems(items, categories), total: items.reduce((s,i)=>s+i.monto,0) };
 };
 
@@ -137,9 +168,9 @@ export const resumenAuto = (grupos, filtro = null) => {
   });
   return out;
 };
-export const resumenAutoMeses = (zapiaData, tarjetasData, categories, dolarMap, meses, filtro = null) => {
+export const resumenAutoMeses = (zapiaData, tarjetasData, categories, dolarMap, meses, filtro = null, fijosFn = null) => {
   const porMes = meses.map(mes => {
-    const { grupos } = agruparGastosPorCategoria(zapiaData, tarjetasData, categories, dolarMap, mes);
+    const { grupos } = agruparGastosPorCategoria(zapiaData, tarjetasData, categories, dolarMap, mes, fijosFn ? fijosFn(mes) : []);
     const r = resumenAuto(grupos, filtro);
     return { mes, combustible:r.combustible.total, peajes:r.peajes.total, mantenimiento:r.mantenimiento.total, sinClasificar:r.sinClasificar.total };
   });

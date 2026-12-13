@@ -1,14 +1,14 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { storage } from '../storage.js';
-import { n, $$, hoy, getMonday, weekDates, dateStr, fmtDate, uid, esUltimoDiaMes, getKey, fmtKey, monthOpts, mesesAtras, agruparGastosPorCategoria, resumenAuto, resumenAutoMeses, vehiculoDeGasto, normPatente } from '../utils.js';
-import { brutoUberDiDiMes } from '../motor.js';
+import { n, $$, hoy, getMonday, weekDates, dateStr, fmtDate, uid, getKey, fmtKey, monthOpts, mesesAtras, agruparGastosPorCategoria, resumenAuto, resumenAutoMeses, vehiculoDeGasto, normPatente, itemsDeFijos } from '../utils.js';
+import { brutoUberDiDiMes, calcularSemanaAuto, clavesFijos, esTarjetaClave } from '../motor.js';
 
 const SK_VEH = 'vehiculo_activo_v1';
 
 const DIAS = ['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'];
 const TIPOS_TRABAJO = ['Cambio de aceite y filtros','Cubiertas','Reparación','Mantenimiento preventivo','Otro'];
 
-// ── Ganancias (Uber / DiDi): el mecanismo de carga diaria sigue igual. Se quitó "horas trabajadas".
+// ── Ganancias (Uber / DiDi): una carga por semana, los domingos.
 function BigField({ label, colorVar, value, onChange }) {
   return (
     <div className="mb-4.5">
@@ -34,6 +34,22 @@ function SmallField({ label, emoji, value, onChange, colorVar='--color-tab-tarje
   );
 }
 
+function HorasField({ value, onChange }) {
+  return (
+    <div className="mb-3.5">
+      <div className="text-xs font-bold text-muted mb-1.5">⏱️ Horas trabajadas en la semana</div>
+      <div className={`flex items-center bg-white rounded-lg border-[1.5px] px-3.5 py-1.5 gap-1.5 ${value?'border-tab-ganancias':'border-border'}`}>
+        <input type="number" inputMode="decimal" min="0" step="0.5" value={value} onChange={e=>onChange(e.target.value)} placeholder="0"
+          className="flex-1 border-none outline-none text-xl font-extrabold text-ink bg-transparent py-1 tabular-nums"/>
+        <span className="text-sm text-muted font-semibold">hs</span>
+      </div>
+    </div>
+  );
+}
+
+// Domingo de la semana en curso (hoy, si es domingo): fecha de la carga semanal.
+const ultimoDomingo = () => { const t = new Date(hoy() + 'T12:00:00'); t.setDate(t.getDate() - t.getDay()); return dateStr(t); };
+
 function agruparPorSemana(registros) {
   const semanas = {};
   registros.forEach(r => {
@@ -43,12 +59,13 @@ function agruparPorSemana(registros) {
   return Object.entries(semanas).map(([mondayKey, regs]) => ({
     mondayKey, registros: regs.sort((a,b)=>a.fecha.localeCompare(b.fecha)),
     totalBruto: regs.reduce((s,r)=>s+n(r.total),0),
+    totalHoras: regs.reduce((s,r)=>s+n(r.horas),0),
     totalTransferencia: regs.reduce((s,r)=>s+n(r.transferencia),0),
     totalCierreMes: regs.reduce((s,r)=>s+n(r.efectivoCierreMes),0),
   })).sort((a,b)=>b.mondayKey.localeCompare(a.mondayKey));
 }
 
-function DetalleSemana({ semana, onBack, onBorrar }) {
+function DetalleSemana({ semana, onBack, onBorrar, onEditar }) {
   const monday = new Date(semana.mondayKey + 'T12:00:00');
   const dias = weekDates(monday);
   const isCurrentWeek = dateStr(monday) === dateStr(getMonday(new Date()));
@@ -59,6 +76,7 @@ function DetalleSemana({ semana, onBack, onBorrar }) {
         <div className="text-[13px] opacity-80">{fmtDate(dias[0])} – {fmtDate(dias[6])}{isCurrentWeek?' · esta semana':''}</div>
         <div className="text-[32px] font-extrabold mt-1.5 tracking-tight tabular-nums">{$$(semana.totalBruto)}</div>
         <div className="text-[11px] opacity-80 mt-1.5 flex gap-3 flex-wrap">
+          {semana.totalHoras>0 && <span>⏱️ {semana.totalHoras} hs</span>}
           {semana.totalTransferencia>0 && <span>💸 {$$(semana.totalTransferencia)} a Julieta</span>}
           {semana.totalCierreMes>0 && <span>💰 {$$(semana.totalCierreMes)} cierre de mes</span>}
         </div>
@@ -81,6 +99,8 @@ function DetalleSemana({ semana, onBack, onBorrar }) {
                   {reg.efectivoCierreMes>0 && <span className="ml-1 text-[10px] bg-accent-soft text-accent-strong rounded px-1.5 py-0.5">💰 cierre</span>}
                 </div>
                 <div className="text-[11px] text-muted-light mt-0.5 flex gap-2.5 flex-wrap">
+                  {reg.horas>0 && <span>⏱️ {reg.horas} hs</span>}
+                  {reg.efectivoDeclarado && <span className="text-german">💵 efectivo {$$(reg.efectivoEnMano)}</span>}
                   {reg.uber>0 && <span className="text-tab-ganancias">Uber {$$(reg.uber)}</span>}
                   {reg.didi>0 && <span className="text-negative">DiDi {$$(reg.didi)}</span>}
                   {reg.transferencia>0 && <span className="text-tab-tarjetas">→Juliet {$$(reg.transferencia)}</span>}
@@ -88,6 +108,7 @@ function DetalleSemana({ semana, onBack, onBorrar }) {
                 </div>
               </div>
               <div className="font-extrabold text-[15px] text-tab-ganancias mr-2.5 tabular-nums">{reg.total>0?$$(reg.total):'—'}</div>
+              <button onClick={()=>onEditar(reg.fecha)} className="border-none bg-border-soft rounded-md cursor-pointer text-[12px] px-2 py-1 mr-1.5 touch-manipulation">✏️</button>
               <button onClick={()=>onBorrar(reg.id)} className="border-none bg-none cursor-pointer text-border text-xl touch-manipulation">×</button>
             </div>
           );
@@ -97,33 +118,42 @@ function DetalleSemana({ semana, onBack, onBorrar }) {
   );
 }
 
-function Ganancias({ appData, saveData }) {
+function Ganancias({ appData, saveData, zapiaData }) {
+  const registros = appData.uberDiDi || [];
+  const [fecha, setFecha] = useState(ultimoDomingo());
   const [uber, setUber] = useState(''); const [didi, setDidi] = useState('');
-  const [fecha, setFecha] = useState(hoy());
+  const [horas, setHoras] = useState('');
   const [transferencia, setTransferencia] = useState('');
-  const [efectivoEnMano, setEfectivoEnMano] = useState('');
-  const [efectivoCierreMes, setEfectivoCierreMes] = useState('');
+  const [efectivo, setEfectivo] = useState('');
+  const [deposito, setDeposito] = useState('');
   const [status, setStatus] = useState('idle');
   const [selSemana, setSelSemana] = useState(null);
 
-  const fechaSel = new Date(fecha + 'T12:00:00');
-  const esDomingo = fechaSel.getDay() === 0;
-  const esCierreMes = esUltimoDiaMes(fecha);
+  // Una carga por domingo: si ya existe, se muestra para editarla (guardar la reemplaza, no suma otra).
+  useEffect(() => {
+    const r = (appData.uberDiDi || []).find(x => x.fecha === fecha);
+    const v = x => x ? String(x) : '';
+    setUber(v(r?.uber)); setDidi(v(r?.didi)); setHoras(v(r?.horas)); setTransferencia(v(r?.transferencia));
+    setEfectivo(r?.efectivoDeclarado ? String(n(r.efectivoEnMano)) : ''); setDeposito(v(r?.efectivoCierreMes));
+  }, [fecha]);
+
+  const existente = registros.find(r => r.fecha === fecha);
+  const esDomingo = new Date(fecha + 'T12:00:00').getDay() === 0;
   const total = n(uber) + n(didi);
-  const registros = appData.uberDiDi || [];
+  const sem = calcularSemanaAuto({ uberDiDi: registros, zapiaData, fecha, uber, didi, horas, transferencia, efectivo: efectivo === '' ? null : efectivo, deposito });
+  const mostrarResumen = total > 0 || efectivo !== '' || n(transferencia) > 0;
 
   const registrar = async () => {
-    if (total === 0 && n(transferencia) === 0 && n(efectivoCierreMes) === 0) { setStatus('error'); setTimeout(() => setStatus('idle'), 2000); return; }
+    if (total === 0 && n(transferencia) === 0 && n(deposito) === 0 && efectivo === '') { setStatus('error'); setTimeout(() => setStatus('idle'), 2000); return; }
     setStatus('saving');
     const nuevo = {
-      id: uid(), fecha, uber:n(uber), didi:n(didi), total,
+      id: existente?.id || uid(), fecha, uber:n(uber), didi:n(didi), total, horas:n(horas) || 0,
       transferencia: n(transferencia) || 0,
-      efectivoEnMano: esDomingo ? n(efectivoEnMano) || 0 : 0,
-      efectivoDeclarado: esDomingo && efectivoEnMano !== '',      // una declaración en 0 también cuenta (reemplaza al efectivo anterior)
-      efectivoCierreMes: esCierreMes ? n(efectivoCierreMes) || 0 : 0,
+      efectivoEnMano: n(efectivo) || 0,
+      efectivoDeclarado: efectivo !== '',          // una declaración en 0 también cuenta (reemplaza al efectivo anterior)
+      efectivoCierreMes: n(deposito) || 0,
     };
-    const updated = [nuevo, ...registros].sort((a,b)=>b.fecha.localeCompare(a.fecha));
-    setUber(''); setDidi(''); setTransferencia(''); setEfectivoEnMano(''); setEfectivoCierreMes(''); setFecha(hoy());
+    const updated = [nuevo, ...registros.filter(r => r.fecha !== fecha)].sort((a,b)=>b.fecha.localeCompare(a.fecha));
     const ok = await saveData({ ...appData, uberDiDi: updated });
     setStatus(ok ? 'saved' : 'pending'); setTimeout(() => setStatus('idle'), 2000);
   };
@@ -133,39 +163,57 @@ function Ganancias({ appData, saveData }) {
   const semanaActualKey = dateStr(getMonday(new Date()));
   if (selSemana) {
     const semana = semanas.find(s => s.mondayKey === selSemana);
-    return semana ? <DetalleSemana semana={semana} onBack={()=>setSelSemana(null)} onBorrar={borrar}/> : null;
+    return semana ? <DetalleSemana semana={semana} onBack={()=>setSelSemana(null)} onBorrar={borrar} onEditar={f => { setFecha(f); setSelSemana(null); window.scrollTo?.(0, 0); }}/> : null;
   }
 
   const saveBg = { idle:'bg-tab-ganancias', saving:'bg-muted-light', saved:'bg-tab-tarjetas', pending:'bg-accent', error:'bg-negative' }[status];
-  const saveTx = { idle:'✓  Registrar', saving:'Guardando...', saved:'✓  Guardado y sincronizado', pending:'⏳ Guardado en el celular · pendiente de sincronizar', error:'⚠️  Ingresá al menos un monto' }[status];
+  const saveTx = { idle: existente ? '✓  Actualizar la semana' : '✓  Registrar la semana', saving:'Guardando...', saved:'✓  Guardado y sincronizado', pending:'⏳ Guardado en el celular · pendiente de sincronizar', error:'⚠️  Ingresá al menos un monto' }[status];
+  const fila = (label, valor, color) => (
+    <div className="flex justify-between py-1.5 text-[13px]"><span className="text-muted">{label}</span><span className="font-bold tabular-nums" style={{ color: color || 'var(--color-ink)' }}>{valor}</span></div>
+  );
 
   return (
     <div>
       <div className="bg-paper rounded-2xl px-4 py-4.5 mb-4 shadow-sm">
-        <BigField label="Uber" colorVar="--color-tab-ganancias" value={uber} onChange={setUber}/>
-        <BigField label="DiDi" colorVar="--color-negative" value={didi} onChange={setDidi}/>
-        <div className={`rounded-xl px-4 py-3 mb-4 flex justify-between items-center border-[1.5px] ${total>0?'bg-positive-soft border-[#9AE6B4]':'bg-border-soft border-border'}`}>
-          <span className="text-sm font-bold text-muted">Total del día (bruto)</span>
-          <span className={`text-2xl font-extrabold tabular-nums ${total>0?'text-tab-ganancias':'text-muted-light'}`}>{total>0?$$(total):'—'}</span>
-        </div>
         <div className="mb-4">
-          <div className="text-xs text-muted mb-1.5 font-semibold">📅 Fecha del registro</div>
+          <div className="text-xs text-muted mb-1.5 font-semibold">📅 Domingo de cierre de la semana</div>
           <input type="date" value={fecha} onChange={e=>setFecha(e.target.value)} max={hoy()}
             className="w-full px-3.5 py-2.5 rounded-lg border-[1.5px] border-border text-[15px] outline-none text-ink bg-white"/>
-          {fecha!==hoy() && <div className="text-[11px] text-accent-strong mt-1 font-semibold">⚠️ Registrando para el {fecha.split('-').reverse().join('/')} — no hoy</div>}
+          {!esDomingo && <div className="text-[11px] text-accent-strong mt-1 font-semibold">⚠️ La carga semanal va el domingo: esa fecha no es domingo.</div>}
+          {existente && <div className="text-[11px] text-tab-tarjetas mt-1 font-semibold">Ya hay una carga de este domingo: lo que guardes la reemplaza.</div>}
         </div>
-        {esDomingo && (
-          <div className="bg-[#EBF8FF] rounded-xl p-3.5 mb-4 border-[1.5px] border-[#90CDF4]">
-            <div className="text-[13px] font-extrabold text-tab-tarjetas mb-3">🗓️ Cierre dominical — {fecha.split('-').reverse().slice(0,2).join('/')}</div>
-            <SmallField label="Transferencia a la Uala de Julieta" emoji="💸" value={transferencia} onChange={setTransferencia}/>
-            <SmallField label="Efectivo que me queda" emoji="💵" value={efectivoEnMano} onChange={setEfectivoEnMano}/>
-          </div>
-        )}
-        {esCierreMes && (
-          <div className="bg-accent-soft rounded-xl p-3.5 mb-4 border-[1.5px] border-[#E9BE8F]">
-            <div className="text-[13px] font-extrabold text-accent-strong mb-3">📦 Cierre de mes — {fecha.split('-').reverse().slice(0,2).join('/')}</div>
-            <SmallField label="Efectivo depositado en la Uala" emoji="💰" value={efectivoCierreMes} onChange={setEfectivoCierreMes} colorVar="--color-accent-strong"/>
-            <div className="text-[11px] text-accent-strong mt-1">✓ Cuenta como aporte a la Uala en la conciliación (una sola vez).</div>
+        <BigField label="Uber (semana)" colorVar="--color-tab-ganancias" value={uber} onChange={setUber}/>
+        <BigField label="DiDi (semana)" colorVar="--color-negative" value={didi} onChange={setDidi}/>
+        <div className={`rounded-xl px-4 py-3 mb-4 flex justify-between items-center border-[1.5px] ${total>0?'bg-positive-soft border-[#9AE6B4]':'bg-border-soft border-border'}`}>
+          <span className="text-sm font-bold text-muted">Total de la semana (bruto)</span>
+          <span className={`text-2xl font-extrabold tabular-nums ${total>0?'text-tab-ganancias':'text-muted-light'}`}>{total>0?$$(total):'—'}</span>
+        </div>
+        <HorasField value={horas} onChange={setHoras}/>
+        <div className="bg-[#EBF8FF] rounded-xl p-3.5 mb-4 border-[1.5px] border-[#90CDF4]">
+          <div className="text-[13px] font-extrabold text-tab-tarjetas mb-3">🗓️ Cierre dominical — {fecha.split('-').reverse().slice(0,2).join('/')}</div>
+          <SmallField label="Efectivo que me queda" emoji="💵" value={efectivo} onChange={setEfectivo}/>
+          <SmallField label="Transferencia a la Uala de Julieta" emoji="💸" value={transferencia} onChange={setTransferencia}/>
+          {sem.referenciaTransferencia !== null && (
+            <div className="flex items-center justify-between gap-2 bg-white rounded-lg px-3 py-2 mb-3.5 text-[12px]">
+              <span className="text-muted">Para que el efectivo cierre justo, la transferencia sería ≈ <strong className="text-ink">{$$(sem.referenciaTransferencia)}</strong></span>
+              <button onClick={()=>setTransferencia(String(Math.round(sem.referenciaTransferencia)))} className="border-none bg-tab-tarjetas text-white rounded-md px-2.5 py-1 text-[11px] font-bold cursor-pointer touch-manipulation">Usar</button>
+            </div>
+          )}
+          <SmallField label="Efectivo depositado en la Uala (solo si depositaste)" emoji="💰" value={deposito} onChange={setDeposito} colorVar="--color-accent-strong"/>
+        </div>
+
+        {mostrarResumen && (
+          <div className="bg-white rounded-xl px-4 py-3 mb-4 border-[1.5px] border-border">
+            <div className="text-[11px] font-extrabold text-muted uppercase tracking-wide mb-1.5">Resumen de la semana</div>
+            {sem.efectivoSumado !== null
+              ? fila('Efectivo que sumó (declarado − anterior + gastos en efectivo)', $$(sem.efectivoSumado), 'var(--color-german)')
+              : <div className="text-[11px] text-muted-light py-1">{efectivo === '' ? 'Cargá el efectivo que te queda para ver cuánto sumó.' : 'Es tu primera declaración de efectivo: queda como punto de partida.'}</div>}
+            {fila('Transferido a Julieta', $$(n(transferencia)), 'var(--color-tab-tarjetas)')}
+            <div className="flex justify-between items-center pt-2 mt-1 border-t-2 border-border-soft">
+              <span className="text-[13px] font-bold text-ink">Ganancia neta de la semana</span>
+              <span className="text-lg font-extrabold text-positive tabular-nums">{$$(sem.neta)}</span>
+            </div>
+            {sem.porHora !== null && fila(`Por hora (${sem.horas} hs)`, $$(Math.round(sem.porHora)))}
           </div>
         )}
         <button onClick={registrar} className={`w-full py-4 border-none rounded-2xl cursor-pointer text-base font-extrabold text-white shadow-md transition-colors touch-manipulation ${saveBg}`}>{saveTx}</button>
@@ -182,7 +230,7 @@ function Ganancias({ appData, saveData }) {
                 className={`flex items-center px-3.5 py-3 cursor-pointer touch-manipulation ${i<semanas.length-1?'border-b border-positive-soft':''} ${isCurrent ? 'bg-[#EBF8FF]' : i%2===0 ? 'bg-white' : 'bg-[#F9FFFC]'}`}>
                 <div className="flex-1">
                   <div className="text-[13px] font-bold text-ink">{fmtDate(monday)} – {fmtDate(sunday)}{isCurrent && <span className="ml-1.5 text-[9px] bg-tab-tarjetas text-white rounded px-1.5 py-0.5">esta semana</span>}</div>
-                  <div className="text-[11px] text-muted-light mt-0.5 flex gap-2 flex-wrap"><span>{s.registros.length} día{s.registros.length>1?'s':''}</span>{s.totalTransferencia>0 && <span>💸 {$$(s.totalTransferencia)}</span>}</div>
+                  <div className="text-[11px] text-muted-light mt-0.5 flex gap-2 flex-wrap">{s.totalHoras>0 && <span>⏱️ {s.totalHoras} hs</span>}{s.totalTransferencia>0 && <span>💸 {$$(s.totalTransferencia)}</span>}</div>
                 </div>
                 <span className="font-extrabold text-base text-tab-ganancias mr-2 tabular-nums">{$$(s.totalBruto)}</span><span className="text-muted-light text-sm">›</span>
               </div>
@@ -269,6 +317,10 @@ function GastosAuto({ appData, saveData, zapiaData, tarjetasData, brutoMes, selM
   const vehiculos = appData.vehiculos || [];
   const gv = appData.gastoVehiculo || {};
   const meses = mesesAtras(selMes, periodo);
+  // Los items de gastos fijos (ej. Seguro auto de Segundo → Mantenimiento) también cuentan en el auto.
+  const etiquetasFijos = { prestamos:'Préstamos', nicolas:'Nicolás', segundo:'Segundo', alquiler:'Alquiler', ...Object.fromEntries(((appData.ajustes?.fijosExtra) || []).map(e => [e.id, e.label])) };
+  const clavesDetalle = clavesFijos(appData.ajustes).filter(k => !esTarjetaClave(k));
+  const fijosFn = mes => itemsDeFijos(appData.detalleFijos, mes, clavesDetalle, etiquetasFijos);
 
   // Vehículo activo: el elegido, o el primero (a él van los gastos sin asignar).
   const vehActivo = vehiculos.find(v => v.id === selVeh) || vehiculos[0] || null;
@@ -276,16 +328,16 @@ function GastosAuto({ appData, saveData, zapiaData, tarjetasData, brutoMes, selM
   const filtro = vehActivo ? (i => vehiculoDeGasto(i.id, gv, vehiculos) === vehActivo.id) : null;
 
   // Consulta sobre Gastos: mismas funciones, mismos filtros, sin duplicar registros.
-  const porMes = meses.map(mes => resumenAuto(agruparGastosPorCategoria(zapiaData, tarjetasData, categories, dolarMap, mes).grupos, filtro));
+  const porMes = meses.map(mes => resumenAuto(agruparGastosPorCategoria(zapiaData, tarjetasData, categories, dolarMap, mes, fijosFn(mes)).grupos, filtro));
   const unir = k => porMes.flatMap(r => r[k].items).sort((a,b)=>b.fecha.localeCompare(a.fecha));
   const grupos = ['combustible','peajes','mantenimiento','sinClasificar'].map(k => {
     const items = unir(k);
     return { k, label: porMes[0][k].label, emoji: porMes[0][k].emoji, items, total: items.reduce((s,i)=>s+i.monto,0) };
   });
   const tot = k => grupos.find(g => g.k === k).total;
-  const resumen = resumenAutoMeses(zapiaData, tarjetasData, categories, dolarMap, meses, filtro);
+  const resumen = resumenAutoMeses(zapiaData, tarjetasData, categories, dolarMap, meses, filtro, fijosFn);
   // Rentabilidad: el bruto de Uber/DiDi no se reparte por vehículo, así que se compara con TODOS los vehículos.
-  const mesTodos = resumenAutoMeses(zapiaData, tarjetasData, categories, dolarMap, [selMes]).total;
+  const mesTodos = resumenAutoMeses(zapiaData, tarjetasData, categories, dolarMap, [selMes], null, fijosFn).total;
   const gastosTodos = mesTodos.combustible + mesTodos.peajes + mesTodos.mantenimiento;
 
   // Km y próximo mantenimiento: solo del vehículo activo.
@@ -401,8 +453,8 @@ function GastosAuto({ appData, saveData, zapiaData, tarjetasData, brutoMes, selM
                 <div className="flex-1">
                   <div className="text-[13px] text-ink font-medium">{item.key}</div>
                   <div className="text-[11px] text-muted-light mt-0.5 flex gap-2 items-center flex-wrap">
-                    {item.origen==='tarjeta' ? <span className="bg-accent-soft text-accent-strong rounded px-1.5 py-0.5 font-bold">💳 {item.tarjeta}</span> : <span>{item.medio==='efectivo'?'💵':'📲'}</span>}
-                    <span>{item.fecha.split('-').reverse().join('/')}</span>
+                    {item.origen==='tarjeta' ? <span className="bg-accent-soft text-accent-strong rounded px-1.5 py-0.5 font-bold">💳 {item.tarjeta}</span> : item.origen==='fijo' ? <span className="bg-negative-soft text-negative rounded px-1.5 py-0.5 font-bold">📌 {item.fijoLabel}</span> : <span>{item.medio==='efectivo'?'💵':'📲'}</span>}
+                    <span>{item.origen==='fijo' ? fmtKey(item.mes) : item.fecha.split('-').reverse().join('/')}</span>
                     {autoDetalle[item.id]?.tipo && <span className="bg-positive-soft text-positive rounded px-1.5 py-0.5 font-bold">{autoDetalle[item.id].tipo}</span>}
                     {autoDetalle[item.id]?.km ? <span>{new Intl.NumberFormat('es-AR').format(autoDetalle[item.id].km)} km</span> : null}
                     <button onClick={()=>setDetalleAbierto(detalleAbierto===item.id?null:item.id)} className="border-none bg-border-soft rounded-md cursor-pointer text-[10px] text-muted px-1.5 py-0.5 font-semibold touch-manipulation">{autoDetalle[item.id]?'📝 ver / editar':'➕ detalle'}</button>
@@ -435,7 +487,7 @@ export default function Auto({ appData, saveData, zapiaData, tarjetasData, onRef
   return (
     <div className="max-w-[480px] mx-auto p-4 bg-positive-soft min-h-[calc(100vh-70px)] overflow-y-auto">
       <div className="bg-tab-ganancias rounded-2xl px-5 py-4.5 mb-4 text-white shadow-md flex justify-between items-center">
-        <div><div className="text-xl font-extrabold">🚗 Auto</div><div className="text-xs opacity-75 mt-0.5">Ganancias · vehículos · combustible · peajes · mantenimiento</div></div>
+        <div><div className="text-xl font-extrabold">🚗 Auto</div><div className="text-xs opacity-75 mt-0.5">Carga semanal · vehículos · combustible · peajes · mantenimiento</div></div>
         <button onClick={handleRefresh} disabled={refreshing} className="bg-white/15 border border-white/30 rounded-lg text-white px-2.5 py-1.5 cursor-pointer text-xs font-bold touch-manipulation">{refreshing ? '...' : '↻'}</button>
       </div>
       <div className="flex bg-border-soft rounded-xl p-1 mb-3.5 gap-0.5">
@@ -443,7 +495,7 @@ export default function Auto({ appData, saveData, zapiaData, tarjetasData, onRef
           <button key={k} onClick={()=>setTab(k)} className={`flex-1 py-2.5 border-none rounded-lg cursor-pointer font-bold text-xs touch-manipulation ${tab===k?'bg-white text-tab-ganancias shadow-sm':'bg-transparent text-muted'}`}>{l}</button>
         ))}
       </div>
-      {tab==='ganancias' && <Ganancias appData={appData} saveData={saveData}/>}
+      {tab==='ganancias' && <Ganancias appData={appData} saveData={saveData} zapiaData={zapiaData}/>}
       {tab==='gastos' && <GastosAuto appData={appData} saveData={saveData} zapiaData={zapiaData} tarjetasData={tarjetasData} brutoMes={brutoMes} selMes={selMes} setSelMes={setSelMes}/>}
     </div>
   );

@@ -120,22 +120,22 @@ export default function Control({ appData, saveData, zapiaData, tarjetasData, ta
 
       {histUala.length > 0 && (
         <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
-          <div className="bg-ink text-white px-4 py-2.5 font-bold text-[13px]">Historial de conciliaciones de la Uala</div>
-          <Tabla filas={histUala} cols={['Período','Esperado','Real','Dif.']}/>
+          <div className="bg-ink text-white px-4 py-2.5 font-bold text-[13px]">Historial de la Uala</div>
+          <Tabla filas={histUala} cols={['Período','Esperado','Real','Hormiga']}/>
         </div>
       )}
 
       {/* ── Efectivo familiar ── */}
       <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
-        <div className="bg-german text-white px-4 py-2.5 font-bold text-[13px]">💵 Efectivo familiar</div>
+        <div className="bg-german text-white px-4 py-2.5 font-bold text-[13px]">💵 Efectivo · Germán y Julieta</div>
         <ConciliacionEfectivoDetalle conciliacion={situ.conciliacionEfectivo}/>
-        <div className="px-4 py-2 text-[11px] text-muted-light border-t border-border-soft">El efectivo se declara en Auto → cierre dominical ("Efectivo que me queda").</div>
+        <div className="px-4 py-2 text-[11px] text-muted-light border-t border-border-soft">El efectivo se declara en Auto → carga del domingo.</div>
       </div>
 
       {histEf.length > 0 && (
         <div className="bg-white rounded-2xl overflow-hidden shadow-sm">
-          <div className="bg-ink text-white px-4 py-2.5 font-bold text-[13px]">Historial de conciliaciones de efectivo</div>
-          <Tabla filas={histEf} cols={['Período','Esperado','Real','Dif.']}/>
+          <div className="bg-ink text-white px-4 py-2.5 font-bold text-[13px]">Historial del efectivo</div>
+          <Tabla filas={histEf} cols={['Período','Esperado','Real','Hormiga']}/>
         </div>
       )}
     </div>

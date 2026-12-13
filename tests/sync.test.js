@@ -6,7 +6,7 @@ import { EMPTY_DATA, normalizarAppData } from '../src/utils.js';
 const reg = (id, fecha, extra={}) => ({ id, fecha, total:100, transferencia:0, ...extra });
 const data = (o={}) => ({ ...EMPTY_DATA(), ...o });
 
-// Servidor simulado con la misma semántica que apps_script_v6 (versión + conflict + rechazo de vacío).
+// Servidor simulado con la misma semántica que apps_script_v7_1 (versión + conflict + rechazo de vacío).
 function fakeServer(initial = data()) {
   const s = { version:1, data:structuredClone(initial), llamadas:0, caido:false, perderRespuesta:false };
   s.post = async ({ baseVersion, data: d }) => {

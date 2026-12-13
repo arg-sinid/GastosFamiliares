@@ -79,7 +79,9 @@ export const categorizarMovimientoTarjeta = ({ comercio, cuotas, tipoMovimiento 
 };
 
 // Un solo punto de entrada para categorizar cualquier ítem de Gastos (Zapia o tarjeta).
-export const categorizarItem = (item, categories) => item.origen === 'tarjeta'
+export const categorizarItem = (item, categories) => item.origen === 'fijo'
+  ? { categoria: item.categoria || 'Otros', emoji: item.emoji || '📦' }            // el item de un gasto fijo trae su propia categoría
+  : item.origen === 'tarjeta'
   ? categorizarMovimientoTarjeta({ comercio:item.key, cuotas:item.cuotas, tipoMovimiento:item.tipoMovimiento }, categories)
   : (categories[item.key] || categorizarUno(item.key));
 

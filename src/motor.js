@@ -17,7 +17,7 @@
 //   · Obligaciones: período + vencimiento + estado + pago. Lo vencido impago no desaparece
 //     al empezar un período nuevo; lo estimado se reemplaza por el definitivo y nunca se suma.
 // ═══════════════════════════════════════════════════════════════════════════
-import { n, monthOf, mesDesplazado, montoEnPesos } from './utils.js';
+import { n, monthOf, mesDesplazado, montoEnPesos, dateStr, itemsFijoDetalle, totalDetalle } from './utils.js';
 
 // ── Constantes ───────────────────────────────────────────────────────────
 export const GASTOS_FIJOS_KEYS = ['icbc','bna','prestamos','nicolas','segundo','alquiler'];
@@ -166,6 +166,33 @@ export const calcularPeriodoAbiertoEfectivo = (uberDiDi, zapiaData, hoyStr) => {
   return { fechaInicio: ultima, saldoIni: dec[ultima], ...c, esperado: dec[ultima] - c.gastosEfectivo - c.deposito };
 };
 
+// ── Carga semanal de Auto (domingo) ──────────────────────────────────────
+// Con lo que se carga el domingo (Uber, DiDi, horas, transferencia, efectivo que queda) arma el resumen de la semana:
+//  · efectivo que sumó  = efectivo declarado hoy − efectivo declarado antes + gastos en efectivo del período (Germán y Julieta).
+//  · ganancia neta      = lo transferido a Julieta + el efectivo que sumó.
+//  · referencia de transferencia = bruto neto (sin los gastos de Germán por transferencia) − efectivo que sumó − depósito:
+//    cuánto habría que transferir para que el efectivo declarado cierre justo. Es solo una referencia.
+// El período va desde la declaración de efectivo anterior (o 7 días antes) hasta la fecha de la carga.
+const diasAntes = (f, d) => { const x = new Date(f + 'T12:00:00'); x.setDate(x.getDate() - d); return dateStr(x); };
+export const calcularSemanaAuto = ({ uberDiDi, zapiaData, fecha, uber = 0, didi = 0, horas = 0, transferencia = 0, efectivo = null, deposito = 0 }) => {
+  const dec = declaracionesEfectivo((uberDiDi || []).filter(r => r.fecha !== fecha));
+  const previas = Object.keys(dec).filter(f => f < fecha).sort();
+  const prevFecha = previas.length ? previas[previas.length - 1] : null;
+  const desde = prevFecha || diasAntes(fecha, 7);
+  const bruto = n(uber) + n(didi);
+  const gastosGermanTransf = gastosZapiaDe(zapiaData, 'Germán', desde, fecha, 'transferencia');
+  const gastosEfectivo = gastosZapiaDe(zapiaData, ['Germán', 'Julieta'], desde, fecha, 'efectivo');
+  const hayEfectivo = efectivo !== null && efectivo !== undefined && efectivo !== '' && prevFecha !== null;
+  const efectivoSumado = hayEfectivo ? n(efectivo) - dec[prevFecha] + gastosEfectivo : null;
+  const brutoNeto = bruto - gastosGermanTransf;
+  const neta = n(transferencia) + (efectivoSumado || 0);
+  return {
+    desde, prevFecha, bruto, gastosGermanTransf, gastosEfectivo, brutoNeto, efectivoSumado, neta,
+    horas: n(horas), porHora: n(horas) > 0 ? neta / n(horas) : null,
+    referenciaTransferencia: efectivoSumado === null ? null : Math.max(0, brutoNeto - efectivoSumado - n(deposito)),
+  };
+};
+
 // ── Saldos: declarado (dato real) y estimado (calculado) ─────────────────
 // DECLARADO = último saldo declarado de cada fondo (Uala de Julieta, efectivo familiar). Nunca se modifica.
 // ESTIMADO  = ese saldo + los movimientos POSTERIORES a la fecha de la declaración y hasta `hastaFecha`, cada uno en el
@@ -206,10 +233,15 @@ export const calcularDisponibilidad = ({ saldoJulieta, uberDiDi, hastaFecha }) =
 // ── Fijos y sueldo ───────────────────────────────────────────────────────
 // Mes de Principal: el total de tarjeta calculado de los resúmenes pisa lo manual; lo vacío toma el recurrente.
 // El sueldo de Julieta vacío toma el sueldo recurrente (ajustes.sueldoJulieta, "cobra siempre lo mismo").
-export const resolverMes = (monthly, recurrentes, totalesTarjetas, key, ajustes = null) => {
+// Si un fijo tiene detalle (items), la SUMA de los items es su importe (el detalle del mes, o el del mes anterior si todavía no se editó).
+export const resolverMes = (monthly, recurrentes, totalesTarjetas, key, ajustes = null, detalleFijos = null) => {
   const s = monthly?.[key] || {}, tMes = totalesTarjetas?.[key] || {}, gastos = {};
   clavesFijos(ajustes).forEach(k => {
     if (esTarjetaClave(k) && tMes[k] !== undefined) { gastos[k] = String(Math.round(tMes[k])); return; }
+    if (!esTarjetaClave(k)) {
+      const det = totalDetalle(itemsFijoDetalle(detalleFijos, key, k).items);
+      if (det > 0) { gastos[k] = String(Math.round(det)); return; }
+    }
     gastos[k] = s.gastos?.[k] || (recurrentes?.[k] ? String(recurrentes[k]) : '');
   });
   const ingresos = { julieta:'', ...(s.ingresos||{}) };
@@ -243,7 +275,7 @@ export const estadoSueldo = ({ monto, mesKey, hoyStr }) => {
 // compromisos futuros y los importes provisorios NO entran.
 export const calcularResultadoMensual = ({ appData, zapiaData, tarjetasData, mesKey }) => {
   const aj = appData.ajustes || {};
-  const mes = resolverMes(appData.monthly, appData.gastosRecurrentes, {}, mesKey, aj);
+  const mes = resolverMes(appData.monthly, appData.gastosRecurrentes, {}, mesKey, aj, appData.detalleFijos);
   const sueldo = n(mes.ingresos.julieta);
   const uber = brutoUberDiDiMes(appData.uberDiDi, mesKey);
   const zapia = (zapiaData||[]).filter(r => r.fecha && monthOf(r.fecha) === mesKey).reduce((s,r) => s + n(r.costo), 0);
@@ -274,7 +306,7 @@ const resumenTarjeta = (movs, dolar, tarjeta, mes) => {
 };
 
 // Monto de la obligación del fijo `k` en el período `p`.
-const montoObligacion = ({ k, p, ajustes, monthly, rec, dolar, tarjetasData, tarjetasProvisorias, mesHoy }) => {
+const montoObligacion = ({ k, p, ajustes, monthly, rec, dolar, tarjetasData, tarjetasProvisorias, mesHoy, detalleFijos }) => {
   const manual = n(monthly?.[p]?.gastos?.[k]);
   if (esTarjetaClave(k)) {
     const tarjeta = k.toUpperCase(), rm = p;      // período = mes del resumen (vence el mes siguiente)
@@ -291,6 +323,9 @@ const montoObligacion = ({ k, p, ajustes, monthly, rec, dolar, tarjetasData, tar
     }
     return null;
   }
+  // Fijo con detalle (Segundo, Nicolás…): la suma de sus items es el importe; en meses futuros es un estimado (se trae del mes anterior).
+  const det = totalDetalle(itemsFijoDetalle(detalleFijos, p, k).items);
+  if (det > 0) return { monto: det, tipo: p <= mesHoy ? 'definitivo' : 'provisorio', fuente: 'detalle' };
   if (manual > 0) return { monto: manual, tipo: 'definitivo', fuente: 'manual' };
   if (n(rec?.[k]) > 0) return { monto: n(rec[k]), tipo: p <= mesHoy ? 'definitivo' : 'provisorio', fuente: 'recurrente' };
   return null;
@@ -308,7 +343,7 @@ export const generarObligaciones = ({ appData, tarjetasData, tarjetasProvisorias
     if (!v || !n(v.dia)) return;
     let previa = null;
     periodos.forEach(p => {
-      const info = montoObligacion({ k, p, ajustes, monthly, rec, dolar, tarjetasData, tarjetasProvisorias, mesHoy });
+      const info = montoObligacion({ k, p, ajustes, monthly, rec, dolar, tarjetasData, tarjetasProvisorias, mesHoy, detalleFijos: appData.detalleFijos });
       if (!info || !(info.monto > 0)) return;
       const fecha = fechaVencimiento(p, v.dia, !!v.mesSiguiente), pago = pagos[`${p}|${k}`];
       const o = { id: `${p}|${k}`, key: k, periodo: p, fecha, monto: info.monto, tipo: info.tipo, fuente: info.fuente, mesResumen: info.mesResumen || null, basadoEn: info.basadoEn || null,
@@ -350,7 +385,7 @@ export const generarObligaciones = ({ appData, tarjetasData, tarjetasProvisorias
 export const calcularCoberturaMesSiguiente = ({ appData, obligaciones, disponibilidad, hoyStr }) => {
   const mes = obligaciones.mesSiguiente, t = obligaciones.totales.mesSiguiente;
   const mesSueldo = mesDesplazado(mes, -1);
-  const m = resolverMes(appData.monthly, appData.gastosRecurrentes, {}, mesSueldo, appData.ajustes || {});
+  const m = resolverMes(appData.monthly, appData.gastosRecurrentes, {}, mesSueldo, appData.ajustes || {}, appData.detalleFijos);
   const sueldo = estadoSueldo({ monto: n(m.ingresos.julieta), mesKey: mesSueldo, hoyStr });
   const sueldoPrevisto = { ...sueldo, mesSueldo };
   const balance = disponibilidad.total + sueldoPrevisto.monto - t.total;
@@ -364,9 +399,10 @@ export const calcularCoberturaMesSiguiente = ({ appData, obligaciones, disponibi
 // sueldo del mes siguiente recién entra cuando se paga el último fijo del ciclo (no cuando cambia el calendario).
 //   · Cada fijo pagado resta de la bolsa; cuando la bolsa llega a 0, lo que falta baja la Ualá.
 //   · Solo bajan la Ualá los pagos posteriores a la última declaración de Julieta (lo anterior ya está en su saldo).
-//   · Ualá = último saldo declarado (cualquier fecha) − gastos de Julieta por transferencia posteriores − lo que los fijos
-//     sacaron de la Ualá (+ depósito de efectivo). Puede quedar negativa: es el faltante real. No suma las transferencias
-//     de Germán; lo que cambie se reconoce al declarar y esa diferencia es el gasto hormiga.
+//   · Ualá = último saldo declarado (cualquier fecha) + transferencias de Germán posteriores − gastos de Julieta por
+//     transferencia posteriores − lo que los fijos sacaron de la Ualá (+ depósito de efectivo). Es el mismo estimado que
+//     el "período abierto" de Control. Puede quedar negativa: es el faltante real. Lo que no cierre contra la próxima
+//     declaración de Julieta es el gasto hormiga.
 //   · Efectivo = último declarado − gastos en efectivo posteriores (pozo común).
 //   · Déficit/superávit = sueldo restante + Ualá + efectivo − todos los fijos impagos del ciclo.
 export const calcularCiclo = ({ appData, zapiaData, obligaciones, hoyStr }) => {
@@ -380,7 +416,7 @@ export const calcularCiclo = ({ appData, zapiaData, obligaciones, hoyStr }) => {
     mes = ult && ult >= mesHoy ? mesDesplazado(ult, 1) : mesHoy;
   }
   const items = todas.filter(o => mesDe(o) === mes).sort((a, b) => a.fecha.localeCompare(b.fecha) || a.key.localeCompare(b.key));
-  const m = resolverMes(appData.monthly, appData.gastosRecurrentes, {}, mes, aj);
+  const m = resolverMes(appData.monthly, appData.gastosRecurrentes, {}, mes, aj, appData.detalleFijos);
   const sueldo = estadoSueldo({ monto: n(m.ingresos.julieta), mesKey: mes, hoyStr });
   const decl = ultimoSaldoHasta(appData.saldoJulieta, hoyStr);
 
@@ -397,8 +433,10 @@ export const calcularCiclo = ({ appData, zapiaData, obligaciones, hoyStr }) => {
   let uala = null;
   if (decl) {
     const gastosJulieta = gastosZapiaDe(zapiaData, 'Julieta', decl.fecha, hoyStr, 'transferencia');
-    const deposito = aportesAUala(appData.uberDiDi, decl.fecha, hoyStr).deposito;
-    uala = { fecha: decl.fecha, declarado: decl.valor, gastosJulieta, deposito, fijos: aUala, valor: decl.valor + deposito - gastosJulieta - aUala };
+    const ap = aportesAUala(appData.uberDiDi, decl.fecha, hoyStr);
+    // Mismo cálculo que el "período abierto" de Control: declarado + lo que Germán le transfirió después − sus gastos por transferencia.
+    uala = { fecha: decl.fecha, declarado: decl.valor, transferencias: ap.transferencias, gastosJulieta, deposito: ap.deposito, fijos: aUala,
+             valor: decl.valor + ap.transferencias + ap.deposito - gastosJulieta - aUala };
   }
   const ef = calcularPeriodoAbiertoEfectivo(appData.uberDiDi, zapiaData, hoyStr);
   const efectivo = ef ? { fecha: ef.fechaInicio, declarado: ef.saldoIni, gastos: ef.gastosEfectivo, valor: ef.esperado } : null;
@@ -418,7 +456,7 @@ export const construirSituacion = ({ appData, zapiaData, tarjetasData, tarjetasP
   const hastaFecha = hoyStr < finMes ? hoyStr : finMes;           // disponibilidad "a esa fecha" para meses pasados
   const disponibilidad = calcularDisponibilidad({ saldoJulieta: appData.saldoJulieta, uberDiDi: appData.uberDiDi, hastaFecha });
   const totalesTarjetas = calcularTotalesTarjetas(tarjetasData, appData.dolarTarjeta);
-  const mes = resolverMes(appData.monthly, appData.gastosRecurrentes, totalesTarjetas, mesKey, ajustes);
+  const mes = resolverMes(appData.monthly, appData.gastosRecurrentes, totalesTarjetas, mesKey, ajustes, appData.detalleFijos);
   const obligaciones = generarObligaciones({ appData, tarjetasData, tarjetasProvisorias, hoyStr });
   return {
     mesKey, hoyStr, mes, totalesTarjetas,
@@ -453,7 +491,7 @@ const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto'
 // Una fila por mes con el MISMO resultado que ve Principal/Cierre. Tarjetas del mes en que se hicieron los gastos.
 export const calcularFilaControl = ({ appData, zapiaData, tarjetasData }, key, ahora = '') => {
   const [y, m] = key.split('-'), r = calcularResultadoMensual({ appData, zapiaData, tarjetasData, mesKey: key });
-  const mes = resolverMes(appData.monthly, appData.gastosRecurrentes, {}, key, appData.ajustes);
+  const mes = resolverMes(appData.monthly, appData.gastosRecurrentes, {}, key, appData.ajustes, appData.detalleFijos);
   const tc = calcularTotalesTarjetas(tarjetasData, appData.dolarTarjeta, 0)[key] || {};
   const g = mes.gastos;
   return [`${MESES[parseInt(m,10)-1]} ${y}`, r.ingresos.sueldo, r.ingresos.uber, r.ingresos.total,
@@ -467,7 +505,7 @@ export const calcularFilasControl = (ctx, ahora = '') =>
 export const calcularHojasExtra = (appData, zapiaData, tarjetasData, tarjetasProvisorias, hoyStr) => {
   const f = x => x || '';
   const ganancias = [...(appData.uberDiDi||[])].sort((a,b) => String(b.fecha).localeCompare(String(a.fecha)))
-    .map(r => [r.fecha, n(r.uber), n(r.didi), n(r.total), n(r.transferencia), n(r.efectivoEnMano), n(r.efectivoCierreMes)]);
+    .map(r => [r.fecha, n(r.uber), n(r.didi), n(r.total), n(r.horas), n(r.transferencia), n(r.efectivoEnMano), n(r.efectivoCierreMes)]);
   const saldos = Object.keys(appData.saldoJulieta||{}).sort().reverse().map(k => [k, n(appData.saldoJulieta[k])]);
   const conc = calcularConciliaciones(appData.saldoJulieta, appData.uberDiDi, zapiaData).reverse()
     .map(p => [p.fechaInicio, p.fechaFin, p.saldoIni, p.transferido, p.deposito, p.gastosJulieta, p.esperado, p.saldoReal, p.diferencia]);
@@ -478,9 +516,9 @@ export const calcularHojasExtra = (appData, zapiaData, tarjetasData, tarjetasPro
   const ob = generarObligaciones({ appData, tarjetasData, tarjetasProvisorias, hoyStr }).todas.filter(o => o.visible);
   const obligaciones = ob.map(o => [o.periodo, o.key, o.fecha, o.monto, o.tipo === 'provisorio' ? 'Estimado' : 'Definitivo', o.estado, f(o.fechaPago)]);
   return {
-    'Ganancias Auto': { headers:['Fecha','Uber','DiDi','Total bruto','Transferido a Uala','Efectivo que queda (declarado)','Depósito cierre de mes'], rows: ganancias },
+    'Ganancias Auto': { headers:['Fecha (domingo)','Uber','DiDi','Total bruto','Horas','Transferido a Uala','Efectivo que queda (declarado)','Depósito en la Uala'], rows: ganancias },
     'Saldos Uala': { headers:['Fecha','Saldo real declarado'], rows: saldos },
-    'Conciliaciones': { headers:['Desde','Hasta','Saldo anterior','Transferencias de Germán','Depósito fin de mes','Gastos de Julieta por transferencia','Saldo esperado','Saldo real','Diferencia (negativa = gasto hormiga)'], rows: conc },
+    'Conciliaciones': { headers:['Desde','Hasta','Saldo anterior','Transferencias de Germán','Depósito fin de mes','Gastos de Julieta por transferencia','Saldo esperado','Saldo real','Gasto hormiga (negativo = gastó sin registrar)'], rows: conc },
     'Efectivo': { headers:['Desde','Hasta','Efectivo anterior','Bruto Uber/DiDi','Gastos de Germán por transferencia','Transferido a Uala','Depósito fin de mes','Gastos en efectivo (ambos)','Efectivo esperado','Efectivo declarado','Diferencia'], rows: efect },
     'Ahorros': { headers:['Fecha','Tipo','Monto','Descripción'], rows: ahorros },
     'Obligaciones': { headers:['Período','Gasto','Vence','Monto','Tipo','Estado','Fecha de pago'], rows: obligaciones },
