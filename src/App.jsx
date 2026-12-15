@@ -185,7 +185,7 @@ export default function App() {
     const alVolver = async () => {
       const url = urlRef.current;
       if (document.hidden || !url || !loadedRef.current) return;
-      if (engine.hayPendiente) { engine.flush(); return; }
+      if (engine.hayPendiente) { engine.flush(); cargarExternos(url); return; }
       try {
         const v = await leerJson(await fetch(`${url}?tipo=version`));
         if (v.status === 'ok' && v.version !== engine.version) {

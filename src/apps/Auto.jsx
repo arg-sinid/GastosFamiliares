@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { storage } from '../storage.js';
-import { n, $$, hoy, getMonday, weekDates, dateStr, fmtDate, uid, getKey, fmtKey, monthOpts, mesesAtras, agruparGastosPorCategoria, resumenAuto, resumenAutoMeses, vehiculoDeGasto, normPatente, itemsDeFijos } from '../utils.js';
+import { n, $$, hoy, getMonday, weekDates, dateStr, fmtDate, uid, getKey, fmtKey, monthOpts, mesesAtras, agruparGastosPorCategoria, resumenAuto, resumenAutoMeses, vehiculoDeGasto, normPatente, itemsDeFijos, itemsDeLaSemana, agruparItems } from '../utils.js';
 import { brutoUberDiDiMes, calcularSemanaAuto, clavesFijos, esTarjetaClave } from '../motor.js';
 
 const SK_VEH = 'vehiculo_activo_v1';
@@ -48,7 +48,8 @@ function HorasField({ value, onChange }) {
 }
 
 // Domingo de la semana en curso (hoy, si es domingo): fecha de la carga semanal.
-const ultimoDomingo = () => { const t = new Date(hoy() + 'T12:00:00'); t.setDate(t.getDate() - t.getDay()); return dateStr(t); };
+// Domingo a cargar: hoy si es domingo; desde el lunes, el próximo domingo.
+const domingoACargar = () => { const t = new Date(hoy() + 'T12:00:00'); const d = t.getDay(); t.setDate(t.getDate() + (d === 0 ? 0 : 7 - d)); return dateStr(t); };
 
 function agruparPorSemana(registros) {
   const semanas = {};
@@ -118,9 +119,9 @@ function DetalleSemana({ semana, onBack, onBorrar, onEditar }) {
   );
 }
 
-function Ganancias({ appData, saveData, zapiaData }) {
+function Carga({ appData, saveData, zapiaData }) {
   const registros = appData.uberDiDi || [];
-  const [fecha, setFecha] = useState(ultimoDomingo());
+  const [fecha, setFecha] = useState(domingoACargar());
   const [uber, setUber] = useState(''); const [didi, setDidi] = useState('');
   const [horas, setHoras] = useState('');
   const [transferencia, setTransferencia] = useState('');
@@ -301,6 +302,93 @@ function FormVehiculo({ inicial, existentes, onSave, onCancel }) {
         {onCancel && <button onClick={onCancel} className="flex-1 py-2 border-[1.5px] border-border rounded-lg bg-white text-muted font-semibold text-xs touch-manipulation">Cancelar</button>}
         <button onClick={guardar} className="flex-[2] py-2 border-none rounded-lg bg-tab-ganancias text-white font-bold text-xs touch-manipulation">Guardar vehículo</button>
       </div>
+    </div>
+  );
+}
+
+// ── Ganancias: sub-pestañas Cargar (formulario del domingo) y Detalle (por semana con flechas, y por mes).
+function Ganancias({ appData, saveData, zapiaData, tarjetasData }) {
+  const [sub, setSub] = useState('cargar');
+  return (
+    <div>
+      <div className="flex bg-white rounded-lg p-1 gap-0.5 mb-3.5 shadow-sm">
+        {[['cargar','✏️ Cargar'],['detalle','📋 Detalle']].map(([k,l]) => (
+          <button key={k} onClick={() => setSub(k)}
+            className={`flex-1 py-2 border-none rounded-lg cursor-pointer font-bold text-xs touch-manipulation ${sub===k ? 'bg-tab-ganancias text-white shadow-sm' : 'bg-transparent text-muted'}`}>{l}</button>
+        ))}
+      </div>
+      {sub === 'cargar'
+        ? <Carga appData={appData} saveData={saveData} zapiaData={zapiaData}/>
+        : <DetalleGanancias appData={appData} zapiaData={zapiaData} tarjetasData={tarjetasData}/>}
+    </div>
+  );
+}
+
+// Ganancia = bruto Uber + DiDi − todo lo imputado al auto (combustible, peajes, mantenimiento y sin clasificar).
+function DetalleGanancias({ appData, zapiaData, tarjetasData }) {
+  const [monday, setMonday] = useState(() => getMonday(new Date()));
+  const categories = appData.categories || {};
+  const dolarMap = appData.dolarTarjeta || {};
+  const registros = appData.uberDiDi || [];
+  const etiquetasFijos = { prestamos:'Préstamos', nicolas:'Nicolás', segundo:'Segundo', alquiler:'Alquiler', ...Object.fromEntries(((appData.ajustes?.fijosExtra) || []).map(e => [e.id, e.label])) };
+  const clavesDetalle = clavesFijos(appData.ajustes).filter(k => !esTarjetaClave(k));
+  const fijosFn = mes => itemsDeFijos(appData.detalleFijos, mes, clavesDetalle, etiquetasFijos);
+  const gastosAutoDe = grupos => Object.values(resumenAuto(grupos)).reduce((s, g) => s + g.total, 0);
+
+  const wDates = weekDates(monday);
+  const wStr = wDates.map(d => dateStr(d));
+  const esActual = dateStr(monday) === dateStr(getMonday(new Date()));
+  const brutoSem = registros.filter(r => wStr.includes(r.fecha)).reduce((s, r) => s + n(r.total), 0);
+  const gastosSem = gastosAutoDe(agruparItems(itemsDeLaSemana(zapiaData, tarjetasData, dolarMap, wStr), categories));
+  const netaSem = brutoSem - gastosSem;
+
+  const meses = mesesAtras(getKey(new Date()), 12).reverse();
+  const filasMes = meses.map(mes => {
+    const { grupos } = agruparGastosPorCategoria(zapiaData, tarjetasData, categories, dolarMap, mes, fijosFn(mes));
+    const bruto = brutoUberDiDiMes(registros, mes), gastos = gastosAutoDe(grupos);
+    return { mes, bruto, gastos, neta: bruto - gastos };
+  });
+
+  const Fila = ({ label, valor, color, bold }) => (
+    <div className="flex justify-between py-1.5 text-[13px]">
+      <span className={bold ? 'font-bold text-ink' : 'text-muted'}>{label}</span>
+      <span className={`tabular-nums ${bold ? 'font-extrabold' : 'font-bold'}`} style={{ color: color || 'var(--color-ink)' }}>{$$(valor)}</span>
+    </div>
+  );
+  const mover = dias => { const d = new Date(monday); d.setDate(d.getDate() + dias); setMonday(d); };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between bg-white rounded-lg px-3 py-2 shadow-sm mb-3.5">
+        <button onClick={() => mover(-7)} className="border-none bg-none cursor-pointer text-2xl text-tab-ganancias px-2 touch-manipulation">‹</button>
+        <div className="text-center">
+          <div className="font-bold text-ink text-[13px]">{fmtDate(wDates[0])} – {fmtDate(wDates[6])}</div>
+          {esActual && <div className="text-[11px] text-muted-light">Semana actual</div>}
+        </div>
+        <button onClick={() => mover(7)} className="border-none bg-none cursor-pointer text-2xl text-tab-ganancias px-2 touch-manipulation">›</button>
+      </div>
+      <div className="bg-white rounded-2xl px-4 py-3.5 mb-3.5 shadow-sm">
+        <div className="text-[11px] font-bold uppercase tracking-wide text-muted mb-1">Semana</div>
+        <Fila label="Bruto Uber + DiDi" valor={brutoSem}/>
+        <Fila label="− Gastos del auto" valor={-gastosSem} color="var(--color-negative)"/>
+        <div className="border-t border-border-soft mt-1.5 pt-1">
+          <Fila label="Ganancia neta" valor={netaSem} bold color={netaSem < 0 ? 'var(--color-negative)' : 'var(--color-positive)'}/>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
+        <div className="bg-tab-ganancias text-white px-4 py-2.5 font-bold text-[13px]">Ganancia por mes</div>
+        {filasMes.map((f, i) => (
+          <div key={f.mes} className={`px-4 py-2.5 ${i < filasMes.length-1 ? 'border-b border-border-soft' : ''}`}>
+            <div className="flex justify-between items-center">
+              <span className="font-bold text-[13px] text-ink">{fmtKey(f.mes)}</span>
+              <span className={`font-extrabold tabular-nums text-[14px] ${f.neta < 0 ? 'text-negative' : 'text-positive'}`}>{$$(f.neta)}</span>
+            </div>
+            <div className="text-[11px] text-muted-light mt-0.5">Bruto {$$(f.bruto)} − gastos del auto {$$(f.gastos)}</div>
+          </div>
+        ))}
+      </div>
+      <div className="text-[11px] text-muted-light">Por semana cuentan Zapia y tarjetas de esa semana. Por mes también cuentan los fijos con detalle (Seguro auto de Segundo, por ejemplo).</div>
     </div>
   );
 }
@@ -495,7 +583,7 @@ export default function Auto({ appData, saveData, zapiaData, tarjetasData, onRef
           <button key={k} onClick={()=>setTab(k)} className={`flex-1 py-2.5 border-none rounded-lg cursor-pointer font-bold text-xs touch-manipulation ${tab===k?'bg-white text-tab-ganancias shadow-sm':'bg-transparent text-muted'}`}>{l}</button>
         ))}
       </div>
-      {tab==='ganancias' && <Ganancias appData={appData} saveData={saveData} zapiaData={zapiaData}/>}
+      {tab==='ganancias' && <Ganancias appData={appData} saveData={saveData} zapiaData={zapiaData} tarjetasData={tarjetasData}/>}
       {tab==='gastos' && <GastosAuto appData={appData} saveData={saveData} zapiaData={zapiaData} tarjetasData={tarjetasData} brutoMes={brutoMes} selMes={selMes} setSelMes={setSelMes}/>}
     </div>
   );

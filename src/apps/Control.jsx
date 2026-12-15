@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { $$, n, hoy, fmtDate } from '../utils.js';
 import { construirSituacion } from '../motor.js';
-import { ConciliacionUalaDetalle, ConciliacionEfectivoDetalle } from '../components/conciliacion.jsx';
+import { ConciliacionUalaDetalle, ConciliacionEfectivoDetalle, Linea, DiferenciaBox } from '../components/conciliacion.jsx';
 
 const fd = f => fmtDate(new Date(f + 'T12:00:00'));
 const fdl = f => f.split('-').reverse().join('/');
@@ -17,6 +17,7 @@ export default function Control({ appData, saveData, zapiaData, tarjetasData, ta
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [edit, setEdit] = useState(null);                   // { fecha, nuevaFecha, monto }
+  const [iConc, setIConc] = useState(0);                    // 0 = la conciliación cerrada más reciente
   const handleRefresh = async () => { setRefreshing(true); await onRefresh?.(); setRefreshing(false); };
 
   const todas = Object.keys(saldoJulieta).sort().reverse();
@@ -43,6 +44,7 @@ export default function Control({ appData, saveData, zapiaData, tarjetasData, ta
     await saveData({ ...appData, saldoJulieta: nx });
   };
 
+  const cerradas = [...situ.conciliacionUala.periodos].reverse();   // una por cada declaración de saldo
   const histUala = [...situ.conciliacionUala.periodos].reverse().slice(0, 12);
   const histEf = [...situ.conciliacionEfectivo.periodos].reverse().slice(0, 12);
   const Tabla = ({ filas, cols }) => (
@@ -88,6 +90,25 @@ export default function Control({ appData, saveData, zapiaData, tarjetasData, ta
           <div className="text-[11px] text-muted-light mt-1.5">El saldo declarado es dinero real: no se modifica ni se suma a las transferencias.</div>
         </div>
       </div>
+
+      {cerradas.length > 0 && (() => { const pc = cerradas[Math.min(iConc, cerradas.length - 1)]; return (
+        <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
+          <div className="bg-ink text-white px-2 py-2.5 font-bold text-[13px] flex justify-between items-center">
+            <button onClick={() => setIConc(i => Math.min(i + 1, cerradas.length - 1))} disabled={iConc >= cerradas.length - 1}
+              className="border-none bg-white/15 rounded-md text-white px-3 py-1 cursor-pointer text-base font-bold disabled:opacity-30 touch-manipulation">‹</button>
+            <span className="text-center">Conciliación {fd(pc.fechaInicio)} → {fd(pc.fechaFin)}
+              <div className="text-[10px] opacity-75 font-normal">{Math.min(iConc, cerradas.length - 1) + 1} de {cerradas.length}</div></span>
+            <button onClick={() => setIConc(i => Math.max(i - 1, 0))} disabled={iConc <= 0}
+              className="border-none bg-white/15 rounded-md text-white px-3 py-1 cursor-pointer text-base font-bold disabled:opacity-30 touch-manipulation">›</button>
+          </div>
+          <Linea label="Saldo declarado anterior" valor={pc.saldoIni}/>
+          <Linea label="+ Transferencias de Germán" valor={pc.transferido} color="var(--color-tab-tarjetas)"/>
+          {pc.deposito > 0 && <Linea label="+ Depósito de efectivo" valor={pc.deposito} color="var(--color-tab-tarjetas)"/>}
+          <Linea label="− Gastos de Julieta por transferencia" valor={pc.gastosJulieta} color="var(--color-tab-gastos)"/>
+          <Linea label="= Saldo estimado" valor={pc.esperado} bold/>
+          <Linea label="Saldo real declarado" valor={pc.saldoReal} bold/>
+          <DiferenciaBox diferencia={pc.diferencia}/>
+        </div>); })()}
 
       {todas.length > 0 && (
         <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
