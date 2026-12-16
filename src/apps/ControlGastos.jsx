@@ -617,7 +617,13 @@ export default function ControlGastos({ appData, saveData, zapiaData, tarjetasDa
             return (
               <DetalleFijoModal key={`${selKey}|${detalleFijo}`} titulo={etiquetas[detalleFijo] || detalleFijo} mesLabel={fmtKey(selKey)}
                 items={info.items} heredadoDe={info.desde} montoFijo={n(mesEdit.gastos[detalleFijo])} categorias={appData.categories || {}}
-                onSave={async items => { await guardarDetalle(detalleFijo, items); setDetalleFijo(null); }}
+                onSave={items => {
+                  // Se cierra al tocar Guardar: no se espera la confirmación del servidor (el estado ya queda aplicado
+                  // en pantalla y el indicador de sincronización informa si algo falla).
+                  const key = detalleFijo;
+                  setDetalleFijo(null);
+                  Promise.resolve(guardarDetalle(key, items)).catch(e => console.error('Error guardando detalle:', e));
+                }}
                 onClose={() => setDetalleFijo(null)}/>
             );
           })()}

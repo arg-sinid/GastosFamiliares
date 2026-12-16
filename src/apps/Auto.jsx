@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { storage } from '../storage.js';
-import { n, $$, hoy, getMonday, weekDates, dateStr, fmtDate, uid, getKey, fmtKey, monthOpts, mesesAtras, agruparGastosPorCategoria, resumenAuto, resumenAutoMeses, vehiculoDeGasto, normPatente, itemsDeFijos, itemsDeLaSemana, agruparItems } from '../utils.js';
+import { n, $$, hoy, getMonday, weekDates, dateStr, fmtDate, uid, getKey, fmtKey, monthOpts, mesesAtras, agruparGastosPorCategoria, resumenAuto, resumenAutoMeses, vehiculoDeGasto, normPatente, itemsDeFijos, itemsDeLaSemana, itemsDelMes, agruparItems } from '../utils.js';
 import { brutoUberDiDiMes, calcularSemanaAuto, clavesFijos, esTarjetaClave } from '../motor.js';
 
 const SK_VEH = 'vehiculo_activo_v1';
@@ -324,9 +324,82 @@ function Ganancias({ appData, saveData, zapiaData, tarjetasData }) {
   );
 }
 
+// Detalle de un mes: Uber, DiDi y gastos del auto, dividido por semana. Los totales coinciden con la lista de meses.
+// Cada gasto se ubica en la semana de su fecha (compras de tarjeta: fecha de compra). Las semanas cubren todo el mes.
+function DetalleMesGanancias({ mes, registros, zapiaData, tarjetasData, categories, dolarMap, fijosFn, onBack }) {
+  const keyDe = f => {
+    const d = f ? new Date(String(f).slice(0, 10) + 'T12:00:00') : null;
+    return d && !isNaN(d) ? dateStr(getMonday(d)) : 'sin-fecha';
+  };
+  const itemsMes = itemsDelMes(zapiaData, tarjetasData, dolarMap, mes, fijosFn(mes));
+  const regsMes = registros.filter(r => r.fecha && r.fecha.slice(0, 7) === mes);
+  const semanas = {};
+  const bucket = k => (semanas[k] = semanas[k] || { items: [], uber: 0, didi: 0 });
+  itemsMes.forEach(it => bucket(keyDe(it.fecha)).items.push(it));
+  regsMes.forEach(r => { const b = bucket(keyDe(r.fecha)); b.uber += n(r.uber); b.didi += n(r.didi); });
+
+  const gastosDe = items => Object.values(resumenAuto(agruparItems(items, categories))).reduce((s, g) => s + g.total, 0);
+  const filas = Object.keys(semanas).sort().map(k => {
+    const s = semanas[k], bruto = s.uber + s.didi, gastos = gastosDe(s.items);
+    return { k, uber: s.uber, didi: s.didi, bruto, gastos, neta: bruto - gastos };
+  });
+  const tot = filas.reduce((a, f) => ({ uber: a.uber + f.uber, didi: a.didi + f.didi, bruto: a.bruto + f.bruto, gastos: a.gastos + f.gastos, neta: a.neta + f.neta }),
+    { uber: 0, didi: 0, bruto: 0, gastos: 0, neta: 0 });
+  const desglose = Object.values(resumenAuto(agruparItems(itemsMes, categories))).filter(g => g.total > 0);
+
+  const etiqSemana = k => {
+    if (k === 'sin-fecha') return 'Sin fecha';
+    const d = weekDates(new Date(k + 'T12:00:00'));
+    return `${fmtDate(d[0])} – ${fmtDate(d[6])}`;
+  };
+  const colorNeta = v => (v < 0 ? 'var(--color-negative)' : 'var(--color-positive)');
+
+  return (
+    <div>
+      <button onClick={onBack} className="border-none bg-border-soft rounded-lg cursor-pointer px-4 py-2 font-bold text-muted mb-3.5 touch-manipulation">‹ Volver</button>
+      <div className="bg-tab-ganancias rounded-2xl px-5 py-4 mb-3.5 text-white shadow-md">
+        <div className="text-[13px] opacity-80">{fmtKey(mes)}</div>
+        <div className="text-[30px] font-extrabold mt-1 tracking-tight tabular-nums">{$$(tot.neta)}</div>
+        <div className="text-[11px] opacity-80 mt-0.5">ganancia neta del mes</div>
+      </div>
+
+      <div className="bg-white rounded-2xl px-4 py-3.5 mb-3.5 shadow-sm">
+        <div className="text-[11px] font-bold uppercase tracking-wide text-muted mb-1">Resumen del mes</div>
+        <div className="flex justify-between py-1.5 text-[13px]"><span className="text-muted">🚕 Uber</span><span className="font-bold tabular-nums text-ink">{$$(tot.uber)}</span></div>
+        <div className="flex justify-between py-1.5 text-[13px]"><span className="text-muted">🚗 DiDi</span><span className="font-bold tabular-nums text-ink">{$$(tot.didi)}</span></div>
+        <div className="flex justify-between py-1.5 text-[13px] border-t border-border-soft mt-1"><span className="font-bold text-ink">Bruto Uber + DiDi</span><span className="font-bold tabular-nums text-ink">{$$(tot.bruto)}</span></div>
+        <div className="flex justify-between py-1.5 text-[13px]"><span className="text-muted">− Gastos del auto</span><span className="font-bold tabular-nums text-negative">{$$(-tot.gastos)}</span></div>
+        {desglose.map(g => (
+          <div key={g.label} className="flex justify-between py-0.5 pl-4 text-[12px]"><span className="text-muted-light">{g.emoji} {g.label}</span><span className="tabular-nums text-muted">{$$(g.total)}</span></div>
+        ))}
+      </div>
+
+      <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
+        <div className="bg-tab-ganancias text-white px-4 py-2.5 font-bold text-[13px]">Por semana</div>
+        {filas.length === 0 && <div className="px-4 py-4 text-[12px] text-muted-light">Sin movimientos este mes.</div>}
+        {filas.map((f, i) => (
+          <div key={f.k} className={`px-4 py-2.5 ${i < filas.length - 1 ? 'border-b border-border-soft' : ''}`}>
+            <div className="flex justify-between items-center">
+              <span className="font-bold text-[13px] text-ink">{etiqSemana(f.k)}</span>
+              <span className="font-extrabold tabular-nums text-[14px]" style={{ color: colorNeta(f.neta) }}>{$$(f.neta)}</span>
+            </div>
+            <div className="text-[11px] text-muted-light mt-0.5 flex gap-2.5 flex-wrap">
+              <span>🚕 Uber {$$(f.uber)}</span>
+              <span>🚗 DiDi {$$(f.didi)}</span>
+              <span>Gastos {$$(f.gastos)}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="text-[11px] text-muted-light">Las semanas se cuentan de lunes a domingo. Si una semana cruza dos meses, aparecen solo los importes de este mes en Uber y DiDi; las compras de tarjeta se ubican por fecha de compra.</div>
+    </div>
+  );
+}
+
 // Ganancia = bruto Uber + DiDi − todo lo imputado al auto (combustible, peajes, mantenimiento y sin clasificar).
 function DetalleGanancias({ appData, zapiaData, tarjetasData }) {
   const [monday, setMonday] = useState(() => getMonday(new Date()));
+  const [mesSel, setMesSel] = useState(null);      // mes tocado en 'Ganancia por mes' → detalle por semana
   const categories = appData.categories || {};
   const dolarMap = appData.dolarTarjeta || {};
   const registros = appData.uberDiDi || [];
@@ -348,6 +421,8 @@ function DetalleGanancias({ appData, zapiaData, tarjetasData }) {
     const bruto = brutoUberDiDiMes(registros, mes), gastos = gastosAutoDe(grupos);
     return { mes, bruto, gastos, neta: bruto - gastos };
   });
+
+  if (mesSel) return <DetalleMesGanancias mes={mesSel} registros={registros} zapiaData={zapiaData} tarjetasData={tarjetasData} categories={categories} dolarMap={dolarMap} fijosFn={fijosFn} onBack={() => setMesSel(null)}/>;
 
   const Fila = ({ label, valor, color, bold }) => (
     <div className="flex justify-between py-1.5 text-[13px]">
@@ -379,16 +454,16 @@ function DetalleGanancias({ appData, zapiaData, tarjetasData }) {
       <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
         <div className="bg-tab-ganancias text-white px-4 py-2.5 font-bold text-[13px]">Ganancia por mes</div>
         {filasMes.map((f, i) => (
-          <div key={f.mes} className={`px-4 py-2.5 ${i < filasMes.length-1 ? 'border-b border-border-soft' : ''}`}>
+          <div key={f.mes} onClick={() => setMesSel(f.mes)} className={`px-4 py-2.5 cursor-pointer touch-manipulation active:bg-positive-soft ${i < filasMes.length-1 ? 'border-b border-border-soft' : ''}`}>
             <div className="flex justify-between items-center">
-              <span className="font-bold text-[13px] text-ink">{fmtKey(f.mes)}</span>
+              <span className="font-bold text-[13px] text-ink">{fmtKey(f.mes)} <span className="text-muted-light font-normal">›</span></span>
               <span className={`font-extrabold tabular-nums text-[14px] ${f.neta < 0 ? 'text-negative' : 'text-positive'}`}>{$$(f.neta)}</span>
             </div>
             <div className="text-[11px] text-muted-light mt-0.5">Bruto {$$(f.bruto)} − gastos del auto {$$(f.gastos)}</div>
           </div>
         ))}
       </div>
-      <div className="text-[11px] text-muted-light">Por semana cuentan Zapia y tarjetas de esa semana. Por mes también cuentan los fijos con detalle (Seguro auto de Segundo, por ejemplo).</div>
+      <div className="text-[11px] text-muted-light">Tocá un mes para ver su detalle por semana (Uber, DiDi y gastos). Por mes también cuentan los fijos con detalle (Seguro auto de Segundo, por ejemplo).</div>
     </div>
   );
 }

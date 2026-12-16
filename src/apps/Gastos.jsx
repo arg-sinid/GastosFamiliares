@@ -221,6 +221,8 @@ export default function Gastos({ zapiaData, tarjetasData, tarjetasProv, appData,
   const [selTarjeta, setSelTarjeta] = useState(null);
   const [dolarInput, setDolarInput] = useState('');
   const [reparando, setReparando] = useState(false);
+  const [origenTotal, setOrigenTotal] = useState('todos');   // Total Gastos: todos | zapia | tarjeta | fijo (filtro por origen)
+  const [expTotal, setExpTotal] = useState({});               // Total Gastos: categorías desplegadas
 
   // Abrir una tarjeta desde Principal: va a Tarjetas, al mes del resumen y al detalle de esa tarjeta.
   useEffect(() => {
@@ -255,8 +257,8 @@ export default function Gastos({ zapiaData, tarjetasData, tarjetasProv, appData,
     ...((appData.ajustes?.fijosExtra) || []).map(e => [e.id, e.label, e.icon || '📌'])];
   const etiquetasFijos = Object.fromEntries(FIJOS_BASE.map(([k, l]) => [k, l]));
   const clavesDetalle = clavesFijos(appData.ajustes).filter(k => !esTarjetaClave(k));
-  const fijosItems = filtro === 'mes' ? itemsDeFijos(appData.detalleFijos, selMes, clavesDetalle, etiquetasFijos) : [];
-  const conItems = new Set(fijosItems.map(i => i.fijo));
+  // Los fijos (Segundo, Nicolás…) NO se muestran ni suman en la pestaña Gastos: su detalle está en Total Gastos.
+  const fijosItems = [];
   const FIJOS = FIJOS_BASE.filter(([k]) => n(fijos[k]) > 0);
 
   const items = filtro === 'semana'
@@ -364,14 +366,14 @@ export default function Gastos({ zapiaData, tarjetasData, tarjetasProv, appData,
 
   const hayUSD = tarjetasData.some(m => m.mes === selMes && m.moneda === 'USD');
   const mesesOpts = monthOpts(today);
-  // Total Gastos: Zapia, tarjetas y el detalle de los fijos (Segundo, Nicolás…) del mes, agrupados por origen.
+  // Total Gastos: Zapia, tarjetas y el detalle de los fijos (Segundo, Nicolás…) del mes.
+  // Se agrupa por CATEGORÍA (sin importar de dónde salió). Arriba se puede filtrar por origen.
   const itemsTotal = itemsDelMes(zapiaData, tarjetasData, dolarMap, selMes, itemsDeFijos(appData.detalleFijos, selMes, clavesDetalle, etiquetasFijos));
   const totalMesTodo = itemsTotal.reduce((s,i)=>s+i.monto,0);
-  const seccionesTotal = [
-    ['💬 Zapia · Germán y Julieta', itemsTotal.filter(i => i.origen === 'zapia')],
-    ['💳 Tarjetas de crédito', itemsTotal.filter(i => i.origen === 'tarjeta')],
-    ['📌 Fijos con detalle', itemsTotal.filter(i => i.origen === 'fijo')],
-  ];
+  const ORIGENES_TOTAL = [['todos','Todos'],['zapia','💬 Zapia'],['tarjeta','💳 Tarjetas'],['fijo','📌 Fijos']];
+  const itemsTotalVista = origenTotal==='todos' ? itemsTotal : itemsTotal.filter(i => i.origen === origenTotal);
+  const totalVista = itemsTotalVista.reduce((s,i)=>s+i.monto,0);
+  const gruposTotal = Object.entries(agruparItems(itemsTotalVista, categories)).sort((a,b)=>b[1].total-a[1].total);
 
   return (
     <div className="max-w-[640px] mx-auto p-4 bg-paper min-h-[calc(100vh-70px)]">
@@ -457,17 +459,6 @@ export default function Gastos({ zapiaData, tarjetasData, tarjetasProv, appData,
                 {totalFijosDet>0&&<span className="text-negative font-semibold">📌 Fijos {$$(totalFijosDet)}</span>}
               </div>
             </>}
-          </div>
-        )}
-
-        {filtro==='mes' && FIJOS.length>0 && (
-          <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
-            <div className="bg-negative text-white px-4 py-2.5 font-bold text-[13px] flex justify-between"><span>📌 Fijos</span><span className="text-[11px] opacity-80 font-normal">Segundo y Nicolás: detalle en Total Gastos</span></div>
-            {FIJOS.map(([k,label,icon],i)=>(
-              <div key={k} className={`flex justify-between px-4 py-2.5 ${i<FIJOS.length-1?'border-b border-border-soft':''}`}>
-                <span className="text-[13px] text-ink">{icon} {label}</span><span className="text-[13px] font-bold text-negative tabular-nums">{$$(n(fijos[k]))}</span>
-              </div>
-            ))}
           </div>
         )}
 
@@ -620,23 +611,63 @@ export default function Gastos({ zapiaData, tarjetasData, tarjetasProv, appData,
           <div className="text-[11px] font-bold uppercase tracking-wide text-muted">Total {fmtKey(selMes)}</div>
           <div className="text-[26px] font-extrabold text-tab-gastos tracking-tight tabular-nums">{$$(totalMesTodo)}</div>
         </div>
-        {seccionesTotal.map(([titulo, lista]) => (
-          <div key={titulo} className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
-            <div className="bg-border-soft px-4 py-2.5 font-bold text-[13px] flex justify-between text-ink">
-              <span>{titulo}</span><span className="tabular-nums">{$$(lista.reduce((s,i)=>s+i.monto,0))}</span>
+
+        <div className="flex bg-border-soft rounded-lg p-1 gap-0.5 mb-2.5">
+          {ORIGENES_TOTAL.map(([k,label]) => (
+            <button key={k} onClick={()=>{setOrigenTotal(k);setExpTotal({});}}
+              className={`flex-1 py-2 border-none rounded-lg cursor-pointer font-bold text-[11px] touch-manipulation ${origenTotal===k ? 'bg-white text-tab-gastos shadow-sm' : 'bg-transparent text-muted'}`}>{label}</button>
+          ))}
+        </div>
+        {origenTotal!=='todos' && (
+          <div className="text-xs text-muted mb-3 px-1">Solo {ORIGENES_TOTAL.find(([k])=>k===origenTotal)[1].replace(/^\S+\s/,'')}: <b className="text-ink tabular-nums">{$$(totalVista)}</b> de {$$(totalMesTodo)}</div>
+        )}
+
+        {itemsTotal.length===0 && (
+          <div className="text-center px-5 py-12 text-muted-light">
+            <div className="text-5xl mb-3">🧾</div>
+            <div className="font-semibold mb-1.5">Sin movimientos este mes</div>
+          </div>
+        )}
+
+        {gruposTotal.length>0 && (
+          <div className="bg-white rounded-2xl overflow-hidden mb-3.5 shadow-sm">
+            <div className="bg-tab-gastos text-white px-4 py-2.5 font-bold text-[13px] flex justify-between">
+              <span>Por categoría</span><span className="text-[11px] opacity-80">{gruposTotal.length} grupo{gruposTotal.length>1?'s':''}</span>
             </div>
-            {lista.length===0 && <div className="px-4 py-3 text-[12px] text-muted-light">Sin movimientos este mes</div>}
-            {[...lista].sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha))).map((i,idx,arr)=>(
-              <div key={i.id} className={`flex items-center px-4 py-2.5 ${idx<arr.length-1?'border-b border-border-soft':''}`}>
-                <div className="flex-1 min-w-0">
-                  <div className="text-xs text-ink truncate">{i.origen==='fijo' ? `${i.fijoLabel} · ${i.key}` : i.key}</div>
-                  <div className="text-[11px] text-muted-light">{i.origen==='fijo' ? i.categoria : fmtFechaCorta(i.fecha)}</div>
+            {gruposTotal.map(([cat,data]) => (
+              <div key={cat}>
+                <div onClick={()=>setExpTotal(p=>({...p,[cat]:!p[cat]}))}
+                  className={`flex items-center px-3.5 py-3 border-b border-[#FFF3E0] cursor-pointer touch-manipulation ${expTotal[cat]?'bg-[#FFFBF5]':'bg-white'}`}>
+                  <span className="text-xl mr-2.5">{data.emoji}</span>
+                  <span className="flex-1 text-[13px] font-bold text-ink">{cat}</span>
+                  <span className="text-[11px] text-muted-light mr-2.5">{data.items.length} gasto{data.items.length>1?'s':''}</span>
+                  <span className="font-extrabold text-sm text-tab-gastos mr-2 tabular-nums">{$$(data.total)}</span>
+                  <span className="text-muted-light text-xs">{expTotal[cat]?'▲':'▼'}</span>
                 </div>
-                <span className="font-bold text-[13px] tabular-nums text-ink">{$$(i.monto)}</span>
+                {expTotal[cat] && [...data.items].sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha))).map(i => (
+                  <div key={i.id} className="flex items-center pl-11 pr-3.5 py-2.5 border-b border-border-soft bg-[#FAFAFA]">
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[13px] text-ink font-medium truncate">{i.origen==='fijo' ? `${i.fijoLabel} · ${i.key}` : i.key}</div>
+                      <div className="text-[11px] text-muted-light mt-0.5 flex gap-1.5 items-center flex-wrap">
+                        {i.origen==='zapia' && (<>
+                          <span className={`rounded px-1.5 py-0.5 font-bold ${i.quien==='Julieta'?'bg-[#FED7E2] text-julieta':'bg-[#EBF8FF] text-tab-tarjetas'}`}>{i.quien==='Julieta'?'👩 Julieta':'👨 Germán'}</span>
+                          <span className="bg-border-soft text-muted rounded px-1.5 py-0.5 font-bold">{esEfectivo(i.medio)?'💵 Efectivo':'📲 Transferencia'}</span>
+                        </>)}
+                        {i.origen==='tarjeta' && (<>
+                          <span className="bg-accent-soft text-accent-strong rounded px-1.5 py-0.5 font-bold">💳 {i.tarjeta}</span>
+                          {i.cuotas && <span className="text-[10px] bg-accent-soft text-accent-strong rounded px-1.5 py-0.5 font-bold">{i.cuotas}</span>}
+                        </>)}
+                        {i.origen==='fijo' && <span className="bg-negative-soft text-negative rounded px-1.5 py-0.5 font-bold">📌 {i.fijoLabel}</span>}
+                        <span>{i.origen==='fijo' ? fmtKey(i.mes) : fmtFechaCorta(i.fecha)}</span>
+                      </div>
+                    </div>
+                    <span className="font-bold text-[13px] tabular-nums text-ink">{$$(i.monto)}</span>
+                  </div>
+                ))}
               </div>
             ))}
           </div>
-        ))}
+        )}
       </>)}
       {tab==='historial' && <HistorialTarjetas tarjetasData={tarjetasData} dolarMap={dolarMap}/>}
     </div>
