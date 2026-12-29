@@ -3,7 +3,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, Cart
 import { montoEnPesos, $$, n, fmtK, getKey, fmtKey, getMonday, weekDates, dateStr, fmtDate, monthOpts, itemsDelMes, itemsDeLaSemana, agruparItems, itemsDeTarjetas, itemsDeFijos, esCategoriaAuto } from '../utils.js';
 import { calcularTotalesTarjetas, resolverMes, fechaVencimiento, clavesFijos, esTarjetaClave, esEfectivo } from '../motor.js';
 import {
-  categorizarNuevos, categorizarItem, emojiCorrectoParaCategoria, TIPOS_FINANCIEROS,
+  categorizarNuevos, categorizarItem, emojiCorrectoParaCategoria, TIPOS_FINANCIEROS, categoriaEditable,
 } from '../categorias.js';
 import { Skeleton, CategoriaModal, VehiculoModal } from '../components/ui.jsx';
 
@@ -99,7 +99,7 @@ function DetalleTarjeta({ items, config, categorias, onEditar, onBack, provisori
             <div key={m.id} className={`flex items-center px-3.5 py-2.5 ${i<cuotas.length-1?'border-b border-border-soft':''}`}>
               <div className="flex-1">
                 <div className="text-xs text-ink">{m.key} <span className="text-[10px] bg-accent-soft text-accent-strong rounded px-1.5 py-0.5 font-bold">{m.cuotas}</span> {provisorio && <InsigniaProv/>}</div>
-                <div className="text-[11px] text-muted-light">{fmtFechaCorta(m.fecha)}{m.moneda==='USD'&&<span className="text-tab-tarjetas ml-1.5">USD {m.importe.toFixed(2)}</span>}</div>
+                <div className="text-[11px] text-muted-light flex gap-2 items-center">{fmtFechaCorta(m.fecha)}{m.moneda==='USD'&&<span className="text-tab-tarjetas">USD {m.importe.toFixed(2)}</span>}<button onClick={()=>onEditar(m)} className="border-none bg-border-soft rounded-md cursor-pointer text-[10px] text-muted px-1.5 py-0.5 touch-manipulation">✏️</button></div>
               </div>
               <span className="font-bold text-[13px] text-tab-cierre tabular-nums">{$$(m.monto)}</span>
             </div>
@@ -505,7 +505,7 @@ export default function Gastos({ zapiaData, tarjetasData, tarjetasProv, appData,
                         {item.origen==='fijo' && <span className="bg-negative-soft text-negative rounded px-1.5 py-0.5 font-bold">📌 {item.fijoLabel}</span>}
                         {vista!=='categoria' && <span className="bg-border-soft text-muted rounded px-1.5 py-0.5 font-bold">{categorizarItem(item, categories).emoji} {categorizarItem(item, categories).categoria}</span>}
                         <span>{item.origen==='fijo' ? fmtKey(item.mes) : fmtFechaCorta(item.fecha)}</span>
-                        {!selectionMode && item.origen!=='fijo' && <button onClick={()=>pedirCategoria([item.key], `"${item.key}"`, [item.id])}
+                        {!selectionMode && categoriaEditable(item) && <button onClick={()=>pedirCategoria([item.key], `"${item.key}"`, [item.id])}
                           className="border-none bg-border-soft rounded-md cursor-pointer text-[10px] text-muted px-1.5 py-0.5 font-semibold touch-manipulation">✏️ cambiar</button>}
                       </div>
                     </div>
@@ -659,6 +659,8 @@ export default function Gastos({ zapiaData, tarjetasData, tarjetasProv, appData,
                         </>)}
                         {i.origen==='fijo' && <span className="bg-negative-soft text-negative rounded px-1.5 py-0.5 font-bold">📌 {i.fijoLabel}</span>}
                         <span>{i.origen==='fijo' ? fmtKey(i.mes) : fmtFechaCorta(i.fecha)}</span>
+                        {!selectionMode && categoriaEditable(i) && <button onClick={()=>pedirCategoria([i.key], `"${i.key}"`, [i.id])}
+                          className="border-none bg-border-soft rounded-md cursor-pointer text-[10px] text-muted px-1.5 py-0.5 font-semibold touch-manipulation">✏️ cambiar</button>}
                       </div>
                     </div>
                     <span className="font-bold text-[13px] tabular-nums text-ink">{$$(i.monto)}</span>

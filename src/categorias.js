@@ -72,15 +72,25 @@ export const TIPOS_FINANCIEROS = ['pago','interes','impuesto','comision'];
 
 // Clasifica un movimiento de tarjeta con la MISMA prioridad en todos lados:
 // 1) cuotas → "Cuotas"  2) financiero → "Pagos/Impuestos/Intereses"  3) resto → categoría guardada o por reglas.
+// Los movimientos financieros (pago, interés, impuesto, comisión) siempre van a su bloque: no se reclasifican.
+// Las cuotas y el resto SÍ se pueden reclasificar: si hay una categoría guardada para el comercio, esa gana.
+// Sin categoría guardada: cuotas → "Cuotas"; lo demás → reglas por nombre.
 export const categorizarMovimientoTarjeta = ({ comercio, cuotas, tipoMovimiento }, categories) => {
-  if (cuotas && cuotas.trim() !== '') return { categoria:'Cuotas', emoji:'\uD83E\uDD9E' };
-  if (TIPOS_FINANCIEROS.includes(tipoMovimiento)) return { categoria:'Pagos/Impuestos/Intereses', emoji:'\uD83D\uDCB0' };
-  return categories[comercio] || categorizarUno(comercio);
+  const esCuota = !!(cuotas && cuotas.trim() !== '');
+  if (!esCuota && TIPOS_FINANCIEROS.includes(tipoMovimiento)) return { categoria:'Pagos/Impuestos/Intereses', emoji:'\uD83D\uDCB0' };
+  if (categories[comercio]) return categories[comercio];
+  if (esCuota) return { categoria:'Cuotas', emoji:'\uD83E\uDD9E' };
+  return categorizarUno(comercio);
 };
 
+// Se puede cambiar la categoría de todo, salvo los movimientos financieros de tarjeta (pago/interés/impuesto/comisión).
+export const categoriaEditable = item => !(item.origen === 'tarjeta' && !(item.cuotas && item.cuotas.trim()) && TIPOS_FINANCIEROS.includes(item.tipoMovimiento));
+
 // Un solo punto de entrada para categorizar cualquier ítem de Gastos (Zapia o tarjeta).
+// Fijos: igual que Zapia, la categoría se guarda por concepto (categories[concepto]). Si todavía no se clasificó,
+// vale la que tiene el item al cargarlo en el detalle del fijo.
 export const categorizarItem = (item, categories) => item.origen === 'fijo'
-  ? { categoria: item.categoria || 'Otros', emoji: item.emoji || '📦' }            // el item de un gasto fijo trae su propia categoría
+  ? (categories[item.key] || { categoria: item.categoria || 'Otros', emoji: item.emoji || '📦' })
   : item.origen === 'tarjeta'
   ? categorizarMovimientoTarjeta({ comercio:item.key, cuotas:item.cuotas, tipoMovimiento:item.tipoMovimiento }, categories)
   : (categories[item.key] || categorizarUno(item.key));
